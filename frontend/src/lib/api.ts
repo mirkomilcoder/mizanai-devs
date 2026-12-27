@@ -5,15 +5,17 @@ import type { Paged } from "./types";
 export class ApiErr extends Error {
   constructor(public code: string, message: string, public status = 0, public field = "", public retry = 0) { super(message); }
 }
+const early = (window as unknown as { __early?: Record<string, Promise<Response | undefined> | undefined> }).__early ?? {};
 const OFFLINE = () => new ApiErr("offline", "Internet aloqasi uzildi. Qayta urinib koʻring.");
 
 export async function call<T = unknown>(method: string, path: string, body?: unknown, head: Record<string, string> = {}): Promise<T> {
   const s = getState(), h: Record<string, string> = { "X-Panel": "1", "X-Mode": s.mode, ...head };
   if (s.project) h["X-Project"] = String(s.project);
   if (body !== undefined) h["Content-Type"] = "application/json";
-  let r: Response;
+  let r: Response | undefined;
   try {
-    r = await fetch("/api" + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20000) });
+    const e = method === "GET" ? early[path] : undefined; if (e !== undefined) { delete early[path]; r = await e; } // index.html oldindan boshlagan
+    r ??= await fetch("/api" + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20000) });
   } catch { throw OFFLINE(); }
   const j = await r.json().catch(() => null);
   if (r.ok) return j as T;

@@ -9,7 +9,7 @@ import { useNeeds } from "../Shell";
 import { B, Curve, Fail, Money, phoneW, row, Sec, St, telChange, Wait } from "../ui/kit";
 import { Gate, MessageView, useGate } from "../ui/message";
 import { toast } from "../ui/layers";
-import { nice } from "../lib/format";
+import { isAbroad, niceTo } from "../lib/format";
 import { doneT, Legend, ribbonDays, useSend } from "./Telegram";
 
 export default function Home() {
@@ -18,7 +18,7 @@ export default function Home() {
   const err = s.bad.to || s.bad.code || s.bad.top, lim = me.limit, n = p?.keys ? 2 : 1;
   const act = () => { const f = document.getElementById("h-code"), b = document.querySelector(".hz-label b"); void s.send(() => { if (f && b && !MOTION.calm()) MOTION.sendFlight({ from: f, to: b, text: s.c, onLand() {}, ...({ into: true } as object) }); }); };
   return <><h1 className="vh">Bosh sahifa</h1><div className="stage a-stage"><section aria-labelledby="a-q"><h2 id="a-q">Tez yuborish</h2>
-    <form className={`quick${err ? " is-bad" : ""}`} noValidate onSubmit={(e) => { e.preventDefault(); if (gate) return gate.to ? go(gate.to) : undefined; act(); }}><label><span className="control-pre">+998</span><input inputMode="tel" autoComplete="off" aria-label="Telefon raqami" placeholder="90 123 45 67" value={nice(s.to)} aria-invalid={!!s.bad.to} aria-describedby="a-qn" onChange={(e) => telChange(e, s.setTo)} /></label>
+    <form className={`quick${err ? " is-bad" : ""}`} noValidate onSubmit={(e) => { e.preventDefault(); if (gate) return gate.to ? go(gate.to) : undefined; act(); }}><label>{!isAbroad(s.to) && <span className="control-pre">+998</span>}<input inputMode="tel" autoComplete="off" aria-label="Telefon raqami" placeholder="90 123 45 67" value={niceTo(s.to)} aria-invalid={!!s.bad.to} aria-describedby="a-qn" onChange={(e) => telChange(e, s.setTo, true)} /></label>
       <label className="a-qv" htmlFor="h-code"><span className="control-pre">Kod</span><input id="h-code" inputMode="numeric" autoComplete="off" aria-label="Kod" aria-describedby="a-qn" enterKeyHint="send" value={s.c} onChange={(e) => s.setC(e.target.value)} /></label><B k="btn-gold btn-lg" type="submit" busy={s.busy} disabled={!!gate && !gate.to}>{gate?.btn ?? "Yuborish"}</B></form>
     <div className="quick-n a-qn"><span id="a-qn" className="a-qi" aria-live="polite">{err ? <span className="a-qe">{err}</span> : <><span>Telegram kodi</span><span>{test ? "Test, bepul" : som(me.price)}</span></>}</span><a className="link" {...link("/telegram")}>Batafsil yuborish</a></div></section>
     <section className="stage-bal" aria-labelledby="a-b"><h2 id="a-b">Balans</h2><Money v={me.user.balance} c="t-hero bal-n" tag="div" /><div className="quick-n"><span>{test ? "Test rejimida bu puldan yechilmaydi." : `${num(Math.floor(me.user.balance / Math.max(1, me.price)))} ta kodga yetadi`}</span><a className="link" {...link("/balans")}>Toʻldirish</a></div></section></div>

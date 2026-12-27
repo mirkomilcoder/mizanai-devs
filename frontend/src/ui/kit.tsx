@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffe
 import { createPortal } from "react-dom";
 import { CURVE, MOTION } from "../brand";
 import type { ApiErr } from "../lib/api";
-import { digits, nice, num, operator } from "../lib/format";
+import { digits, isAbroad, nice, niceTo, num, operator, recipient } from "../lib/format";
 import type { MStatus } from "../lib/types";
 import { copy, mount, toast } from "./layers";
 
@@ -52,10 +52,10 @@ export function Area({ label, err, hint, extra, value, onChange, rows = 4, max, 
     {err ? <p className="field-e" role="alert">{err}</p> : hint ? <p className="field-h">{hint}</p> : null}</div>;
 }
 /** Telefon kiritish: yozilishi bilan 90 742 18 06 ko'rinishiga keladi, kursor sakramaydi. */
-export function telChange(e: React.ChangeEvent<HTMLInputElement>, set: (d: string) => void) {
-  const i = e.target, v = i.value, at = i.selectionStart ?? v.length, all = v.replace(/\D/g, ""), cut = all.length > 9 && all.startsWith("998") ? 3 : 0;
+export function telChange(e: React.ChangeEvent<HTMLInputElement>, set: (d: string) => void, abroad = false) {
+  const i = e.target, v = i.value, at = i.selectionStart ?? v.length, out = abroad && isAbroad(v), all = v.replace(/\D/g, ""), cut = !out && all.length > 9 && all.startsWith("998") ? 3 : 0;
   let n = Math.max(0, v.slice(0, at).replace(/\D/g, "").length - cut);
-  const d = cut ? all.slice(3, 12) : all.slice(0, 9), t = nice(d); let k = 0;
+  const d = out ? recipient(v) : cut ? all.slice(3, 12) : all.slice(0, 9), t = out ? niceTo(d) : nice(d); let k = 0;
   while (k < t.length && n > 0) { if (/\d/.test(t[k])) n--; k++; }
   if (at >= v.length) k = t.length;
   set(d);
@@ -63,6 +63,9 @@ export function telChange(e: React.ChangeEvent<HTMLInputElement>, set: (d: strin
 }
 export const Tel = ({ v, set, ...p }: { v: string; set: (d: string) => void } & Omit<FieldP, "value" | "onChange">) =>
   <Field type="tel" inputMode="tel" autoComplete="tel-national" placeholder="90 123 45 67" pre="+998" suf={operator(v)} {...p} value={nice(digits(v))} onChange={(e) => telChange(e, set)} />;
+/** Kod oluvchi: odatda +998, boshida + yozilsa istalgan davlat raqami. */
+export const TelTo = ({ v, set, ...p }: { v: string; set: (d: string) => void } & Omit<FieldP, "value" | "onChange">) =>
+  <Field type="tel" inputMode="tel" autoComplete="off" placeholder="90 123 45 67" pre={isAbroad(v) ? undefined : "+998"} suf={isAbroad(v) ? undefined : operator(v)} hint="Boshqa davlat raqamini + bilan yozing" {...p} value={niceTo(v)} onChange={(e) => telChange(e, set, true)} />;
 export function Pass({ show, setShow, ...p }: { show: boolean; setShow: (v: boolean) => void } & FieldP) {
   return <Field {...p} type={show ? "text" : "password"} tail={<button type="button" className="btn btn-quiet btn-icon btn-sm" aria-label={show ? "Parolni yashirish" : "Parolni koʻrsatish"} aria-pressed={show} onClick={() => setShow(!show)}><Ic n={show ? "eye-off" : "eye"} /></button>} />;
 }

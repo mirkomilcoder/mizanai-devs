@@ -8,7 +8,10 @@
 <meta name="theme-color" content="#080A0D">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="preload" href="/src/styles/fonts/sans.woff2" as="font" type="font/woff2" crossorigin>
-<script src="/theme.js"></script>
+<script>
+/* Birinchi chizishdan oldin: mavzu qoʻyiladi, hisob soʻrovi kod yuklanishini kutmaydi. CSP xeshini server oʻzi hisoblaydi */
+try{var d=document,s=localStorage;if(s.getItem("dv.theme")==="light"){d.documentElement.dataset.theme="light";d.querySelector('meta[name="theme-color"]').content="#F2EFE8"}var u=s.getItem("dv.in")==="1"?"/panel/me":"/auth/config";window.__early={};window.__early[u]=fetch("/api"+u,{headers:{"X-Panel":"1"}}).catch(function(){})}catch(e){}
+</script>
 </head>
 <body>
 <div id="root"></div>

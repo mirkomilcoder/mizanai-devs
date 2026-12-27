@@ -10,9 +10,9 @@ import pytest
 from app.api import deps
 from app.core import db, limits
 from app.core.config import config
-from app.core.security import norm_phone
+from app.core.security import norm_any, norm_phone
 from app.main import bootstrap
-from app.services import backup, hooks, reqlog, worker
+from app.services import backup, hooks, reqlog, sms, worker
 
 from .conftest import bal, boss, client, make, until
 
@@ -314,3 +314,21 @@ async def test_admin_phone_not_hijacked(monkeypatch):
     assert (await c.post("/api/auth/login", json={"phone": ph, "password": "begona1234"})).status_code == 400
     assert (await c.post("/api/auth/login", json={"phone": ph, "password": "egasi-parol-1"})).status_code == 200
     assert (await c.get("/api/admin/overview")).status_code == 200
+
+
+@pytest.mark.parametrize("v,out", [("+7 999 123-45-67", "+79991234567"), ("90 123 45 67", "+998901234567"), ("79991234567", None), ("+998001234567", None), ("+0123456789", None), ("+123", None), ("+1234567890123456", None)])
+def test_recipient_any_country(v, out):
+    assert norm_any(v) == out
+
+
+async def test_telegram_abroad_sms_not(tg, request):
+    u = await make(tg)
+    devsms = request.getfixturevalue("devsms")
+    m = (await send(u, to="+79991234567")).json()
+    assert m["to"] == "+79991234567" and (await until(m["id"], "sent", "delivered"))["phone"] == "+79991234567"
+    n = len(devsms.sent)
+    r = await u.c.post("/api/auth/code", json={"phone": "+79991234567", "purpose": "signup"})
+    assert r.status_code == 400
+    with pytest.raises(sms.SmsError):
+        await sms.send("+79991234567", "123456", "signup")
+    assert len(devsms.sent) == n

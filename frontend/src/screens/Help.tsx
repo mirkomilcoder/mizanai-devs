@@ -20,6 +20,7 @@ export default function Help() {
     ["Kalitimni yoʻqotdim, nima qilaman?", <>Kalitni qayta koʻrsatib boʻlmaydi. <a className="link" {...link("/kalitlar")}>API kalitlar</a> sahifasida yangisini yarating, serverga qoʻying, keyin eskisini oʻchiring.</>, "api key"],
     ["Kunlik limit nima uchun?", "Kalitingiz oʻgʻirlansa, balansingiz bir kechada tugab qolmasin. Koʻproq kerak boʻlsa, pastdagi shakldan “Limitni oshirish” ni tanlab yozing.", "limit oshirish"],
     ["Bitta odamga ketma-ket necha marta kod yuborsa boʻladi?", "Bir daqiqada 2 ta, bir soatda 10 ta. Bu odamni bezovta qilishdan va firibgarlikdan saqlaydi.", "recipient_limit qayta"],
+    ["Chet el raqamiga yuborsa boʻladimi?", "Ha. Telegram kodi istalgan davlat raqamiga ketadi, faqat raqamni + va davlat kodi bilan yozing, masalan +7 999 123 45 67. Narxi bir xil.", "chet el davlat xalqaro rossiya qozogʻiston"],
     ["Test rejimi nima?", "Hammasi jonlidek ishlaydi, lekin kod haqiqatda ketmaydi va pul yechilmaydi. +998 90 000 00 01 raqami doim xato qaytaradi, xatoni sinash uchun.", "sinov"],
   ];
   const nq = norm(s.trim()), list = FAQ.filter(([t, a, k]) => !nq || nq.split(/\s+/).every((w) => norm(`${t} ${typeof a === "string" ? a : ""} ${k}`).includes(w)));

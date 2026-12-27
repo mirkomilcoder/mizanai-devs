@@ -20,7 +20,7 @@ r = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
 def phone_of(v: str) -> str:
-    p = norm_phone(v)
+    p = norm_phone(v)  # hisob faqat O'zbekiston raqamiga
     if not p:
         raise ApiError("phone_invalid", field="phone")
     return p

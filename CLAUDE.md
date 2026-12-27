@@ -4,6 +4,7 @@ Tasdiqlash kodi yuborish xizmati: devs.mizanai.uz. MIZAN (restoran tizimi) dan a
 
 ## Mahsulot qarorlari (egasi aytgan, oʻzgartirishdan oldin soʻra)
 - Hozir mijozlar uchun faqat **Telegram** kodi ishlaydi. SMS, WhatsApp, Email, toʻlovlar "Tez orada".
+- **Raqamlar:** Telegram kodi istalgan davlatga ketadi. SMS (hozir hisob ochish, keyin mijozlar uchun ham) va hisobning oʻzi faqat Oʻzbekiston raqamiga.
 - Hisob: faqat telefon raqami va parol. Hisob ochish va parolni tiklash kodi **DevSMS** orqali SMS boʻlib boradi (tayyor shablon 3 va 2).
 - **Mijozlar uchun SMS ochilganda tayyor shablonlar SHART.** SMS faqat operator tasdiqlagan shablon bilan ketadi: 4 ta tayyor shablon (amaliyotni tasdiqlash, parolni tiklash, roʻyxatdan oʻtish, tizimga kirish), mijoz faqat xizmat nomi va kodni beradi. Shablonsiz erkin matn yuborilmasin: u reklama hisoblanadi va ancha qimmat (2026-yil: xizmat SMS 214, reklama 428 soʻm). Mijoz oʻz shablonini yaratsa, 250 000 soʻm.
 - Bitta Telegram kodi 160 soʻm (admin panelda oʻzgaradi). Yetmasa pul qaytadi. Balansni admin toʻldiradi; keyin Click, Payme, Alif.

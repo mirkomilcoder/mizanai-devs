@@ -7,13 +7,14 @@ export const ls = {
   set(k: string, v: string) { try { localStorage.setItem("dv." + k, v); } catch { /* xususiy rejim */ } },
 };
 let s: S = {
-  auth: "wait", me: null, project: Number(ls.get("project")) || null, mode: "live",
+  auth: ls.get("in") === "1" ? "wait" : "out", me: null, project: Number(ls.get("project")) || null, mode: "live",
   theme: ls.get("theme") === "light" ? "light" : "dark", mini: ls.get("mini") === "1", lang: ls.get("lang") || "curl",
 };
 const subs = new Set<() => void>();
 export const getState = () => s;
 export const setState = (p: Partial<S>) => {
   s = { ...s, ...p };
+  if (p.auth && p.auth !== "wait") ls.set("in", p.auth === "in" ? "1" : "0");
   if (p.project) ls.set("project", String(p.project));
   if (p.theme) ls.set("theme", p.theme);
   if (p.mini !== undefined) ls.set("mini", p.mini ? "1" : "0");

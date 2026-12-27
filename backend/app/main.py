@@ -1,8 +1,11 @@
 """Bitta jarayon: API, panel, admin, tayyor frontend va fon ishchisi."""
 
+import base64
+import hashlib
 import json
 import logging
 import mimetypes
+import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -103,7 +106,14 @@ async def on_http(q: Request, e: HTTPException):
     return JSONResponse({"error": "not_found" if e.status_code == 404 else "body_invalid", "message": "Bunday manzil yoʻq." if e.status_code == 404 else "Soʻrov usuli notoʻgʻri."}, e.status_code)
 
 
-CSP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'; "
+def inline_hash() -> str:
+    """index.html ichidagi o'z skriptimiz xeshi: boshqa ichki skript ishlamaydi."""
+    f = DIST / "index.html"
+    x = re.findall(r"<script>(.*?)</script>", f.read_text(encoding="utf-8"), re.S) if f.is_file() else []
+    return "".join(f" 'sha256-{base64.b64encode(hashlib.sha256(i.encode()).digest()).decode()}'" for i in x)
+
+
+CSP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'" + inline_hash() + "; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 HEADERS = [(b"x-content-type-options", b"nosniff"), (b"referrer-policy", b"same-origin"), (b"x-frame-options", b"DENY"),
            (b"strict-transport-security", b"max-age=31536000"), (b"content-security-policy", CSP.encode())]

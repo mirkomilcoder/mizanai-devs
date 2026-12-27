@@ -3,7 +3,7 @@ import { CURVE, MOTION } from "./brand";
 import { call, type ApiErr } from "./lib/api";
 import { refreshMe } from "./lib/me";
 import { go, useRoute } from "./lib/router";
-import { setState, useStore } from "./lib/store";
+import { getState, setState, useStore } from "./lib/store";
 import { Shell } from "./Shell";
 import { B, Fail, Head, Html, Plane, Wait } from "./ui/kit";
 import { toast } from "./ui/layers";
@@ -55,6 +55,8 @@ function Screen({ path }: { path: string }) {
   }, [path, ok, r]);
   return <div className="scr" ref={box}><Guard k={path}>{ok ? <Suspense fallback={<Plane><Wait /></Plane>}><r.C key={path} /></Suspense> : <Lost />}</Guard></div>;
 }
+
+if (getState().auth === "wait") void ROUTES[location.pathname]?.load().catch(() => {}); // sahifa kodi hisob javobini kutmaydi
 
 export function App() {
   const auth = useStore((s) => s.auth), project = useStore((s) => s.project), mode = useStore((s) => s.mode), { path } = useRoute();

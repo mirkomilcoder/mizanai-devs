@@ -9,7 +9,7 @@ import asyncpg
 from ..core import db
 from ..core.errors import ApiError
 from ..core.limits import hit
-from ..core.security import mask_code, new_id, norm_phone
+from ..core.security import mask_code, new_id, norm_any
 from . import gateway, ledger, settings
 
 TZ = ZoneInfo("Asia/Tashkent")
@@ -47,9 +47,9 @@ async def accept(
     *, user_id: int, project_id: int, key_id: int | None, mode: str, to: str, code: str, ttl: int = 300, idem: str | None = None,
 ) -> tuple[asyncpg.Record, bool]:
     """Xabarni qabul qiladi, pulni yechadi, navbatga qo'yadi. (xabar, yangimi) qaytaradi."""
-    phone = norm_phone(to)
+    phone = norm_any(to)
     if not phone:
-        raise ApiError("phone_invalid", field="to")
+        raise ApiError("phone_invalid", "Raqam notoʻgʻri. Oʻzbekiston: +998 va 9 ta raqam. Boshqa davlat: + va davlat kodi bilan.", field="to")
     if not isinstance(code, str) or not (code.isascii() and code.isdigit() and 4 <= len(code) <= 8):
         raise ApiError("code_invalid", field="code")
     if not 30 <= ttl <= 3600:

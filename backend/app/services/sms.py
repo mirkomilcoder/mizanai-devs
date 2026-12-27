@@ -7,6 +7,7 @@ import logging
 import httpx
 
 from ..core.config import config
+from ..core.security import norm_phone
 from . import worker
 
 log = logging.getLogger("devs.sms")
@@ -39,6 +40,8 @@ async def close() -> None:
 
 async def send(phone: str, code: str, purpose: str) -> None:
     """Aniq ketmagan bo'lsa SmsError. Natija noma'lum bo'lsa (javob kelmadi) SMS yetib borishi mumkin: xato emas."""
+    if norm_phone(phone) != phone:  # SMS faqat O'zbekistonga: chet el SMS'i juda qimmat
+        raise SmsError("faqat Oʻzbekiston raqami")
     try:
         r = await client().post(f"{config().devsms_url.rstrip('/')}/sms/send", headers={"Authorization": f"Bearer {config().devsms_token}"}, json={
             "phone": phone.lstrip("+"), "type": "universal_otp", "template_type": TEMPLATE[purpose], "service_name": SERVICE, "otp_code": code})

@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { CURVE, MOTION } from "../brand";
 import { post, useGet, usePages, type ApiErr } from "../lib/api";
-import { date, dayOf, digits, newCode, num, pct, phone, secs, short, som, telErr, uid, wday } from "../lib/format";
+import { date, dayOf, isAbroad, newCode, num, pct, phone, secs, short, som, recipient, toErr, uid, wday } from "../lib/format";
 import { touched } from "../lib/me";
 import { go, link, setQ, useRoute } from "../lib/router";
 import { useMe, useStore } from "../lib/store";
@@ -9,7 +9,7 @@ import { TIP } from "../lib/texts";
 import type { Msg, Stats } from "../lib/types";
 import { TG } from "../Shell";
 import { Code, code } from "../ui/code";
-import { B, Chips, Curve, Empty, Fail, Field, Head, Ic, phoneW, Plane, row, Search, Seg, St, Tel, Wait } from "../ui/kit";
+import { B, Chips, Curve, Empty, Fail, Field, Head, Ic, phoneW, Plane, row, Search, Seg, St, TelTo, Wait } from "../ui/kit";
 import { Bubble, final, Gate, MessageView, Phone, tickOf, useGate, useTrack } from "../ui/message";
 
 const Tabs = ({ at }: { at: string }) => <nav className="tabs only-nosub b-tabs" aria-label="Telegram">{TG.map(([to, n]) => <a key={to} className="tab" {...link(to)} aria-current={to === at ? "page" : undefined}>{n}</a>)}</nav>;
@@ -19,12 +19,12 @@ const TTL: [number, string][] = [[60, "1 daqiqa"], [300, "5 daqiqa"], [600, "10 
 
 /** Bitta kod yuborish: raqam, kod, qayta bosishga chidamli kalit. Bosh sahifa va Yuborish ekrani ishlatadi. */
 export function useSend(to0 = "") {
-  const [to, setTo] = useState(digits(to0)), [c, setC] = useState(newCode), [ttl, setTtl] = useState(300), [bad, setBad] = useState<{ to?: string; code?: string; top?: string }>({}), [busy, setBusy] = useState(false), [sent, setSent] = useState<Msg | null>(null);
+  const [to, setTo] = useState(recipient(to0)), [c, setC] = useState(newCode), [ttl, setTtl] = useState(300), [bad, setBad] = useState<{ to?: string; code?: string; top?: string }>({}), [busy, setBusy] = useState(false), [sent, setSent] = useState<Msg | null>(null);
   const key = useRef(uid());
   useTrack(sent, setSent);
   const edit = <T,>(f: (v: T) => void, k: "to" | "code") => (v: T) => { f(v); key.current = uid(); setBad((b) => ({ ...b, [k]: "", top: "" })); };
   const send = async (fly?: (m: Msg) => void) => {
-    if (busy) return; const b = { to: telErr(to), code: codeErr(c) };
+    if (busy) return; const b = { to: toErr(to), code: codeErr(c) };
     if (b.to || b.code) return setBad(b);
     setBusy(true); setBad({});
     try { const m = await post<Msg>("/panel/messages", { to, code: c, ttl }, { "Idempotency-Key": key.current }); key.current = uid(); fly?.(m); setSent(m); setC(newCode()); touched(); } catch (x) {
@@ -37,13 +37,13 @@ export function useSend(to0 = "") {
 export function Send() {
   const { q } = useRoute(), me = useMe(), test = useStore((s) => s.mode) === "test", s = useSend(q.get("to") ?? ""), gate = useGate(), [show, setShow] = useState(false), [id, setId] = useState(""), inp = useRef<HTMLDivElement>(null), th = useRef<HTMLDivElement>(null);
   const last = useGet<{ items: Msg[] }>("/panel/messages?status=&q=").data?.items.slice(0, 5) ?? [];
-  const cd = useMemo(() => code("/telegram/send", { to: s.to.length === 9 ? `+998${s.to}` : "+998901234567", code: s.c || "482913", ...(s.ttl === 300 ? {} : { ttl: s.ttl }) }), [s.to, s.c, s.ttl]);
+  const cd = useMemo(() => code("/telegram/send", { to: isAbroad(s.to) && !toErr(s.to) ? s.to : s.to.length === 9 ? `+998${s.to}` : "+998901234567", code: s.c || "482913", ...(s.ttl === 300 ? {} : { ttl: s.ttl }) }), [s.to, s.c, s.ttl]);
   const go1 = () => s.send(() => { const f = inp.current?.querySelector("input"); if (f && th.current && !phoneW()) MOTION.sendFlight({ from: f, to: th.current, text: s.c, onLand() {} }); });
   const price = <div className="b-price"><b>{test ? "Bepul" : som(me.price)}</b><span>{test ? "Test rejimi" : `Balansda ${som(me.user.balance)}`}</span></div>;
   const btn = (k: string) => gate ? <B k={`btn-gold ${k}`} disabled={!gate.to} onClick={() => go(gate.to!)}>{gate.btn ?? "Hali yoqilmagan"}</B> : <B k={`btn-gold ${k}`} type="submit" busy={s.busy} attr={{ form: "tg-send" }}>Kod yuborish</B>;
   return <><Head title="Telegram" p="Tasdiqlash kodi raqam egasining Telegramiga tushadi." ><Tabs at="/telegram" /></Head><Plane><div className="b-send">
     <form className="b-form" id="tg-send" noValidate onSubmit={(e) => { e.preventDefault(); if (!gate) void go1(); }}>{gate && <Gate g={gate} />}
-      <div className="panel b-panel"><div className="b-fields"><Tel label="Kimga" v={s.to} set={s.setTo} err={s.bad.to} /><div className="form" ref={inp}>
+      <div className="panel b-panel"><div className="b-fields"><TelTo label="Kimga" v={s.to} set={s.setTo} err={s.bad.to} /><div className="form" ref={inp}>
         <Field label="Kod" inputMode="numeric" value={s.c} err={s.bad.code} hint="4 tadan 8 tagacha raqam" onChange={(e) => s.setC(e.target.value)} tail={<button type="button" className="btn btn-quiet btn-sm" onClick={() => s.setC(newCode())}>Yangi kod</button>} />
         <div className="field"><span className="field-l">Amal qilish vaqti</span><Seg c="seg-block" label="Amal qilish vaqti" v={s.ttl} set={s.setTtl} items={TTL} /></div></div></div>
         {s.bad.top && <div className="b-err" role="alert">{s.bad.top}</div>}<div className="panel-f">{price}{btn("only-desk")}</div></div>

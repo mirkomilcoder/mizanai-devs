@@ -54,7 +54,7 @@ export function MessageView({ id, onClose }: { id: string; onClose: () => void }
   const { data: m, error, reload } = useGet<Msg>(`/panel/messages/${id}`);
   useTrack(m ?? null, () => void reload());
   if (!m) return <Drawer title="Xabar" onClose={onClose}>{error ? <Fail e={error} retry={reload} title="Xabar ochilmadi" /> : <Wait k="list" />}</Drawer>;
-  return <Drawer title={phone(m.to)} sub={`Telegram, ${when(m.created_at)}`} onClose={onClose} foot={<><CloseBtn /><button type="button" className="btn grow" onClick={() => { onClose(); go(`/telegram?to=${m.to.replace(/\D/g, "").slice(-9)}`); }}><Ic n="refresh" />Shu raqamga yangi kod</button></>}>
+  return <Drawer title={phone(m.to)} sub={`Telegram, ${when(m.created_at)}`} onClose={onClose} foot={<><CloseBtn /><button type="button" className="btn grow" onClick={() => { onClose(); go(`/telegram?to=${encodeURIComponent(m.to)}`); }}><Ic n="refresh" />Shu raqamga yangi kod</button></>}>
     <div className="stack stack-4" aria-live="polite">{m.status === "failed" && <Notice k="is-bad" ic="alert" title={m.error_message ?? "Yetmadi"}>{TIP[m.error ?? ""] ?? ""} Pul yechilmadi.</Notice>}<div className="b-slice b-bg-telegram"><Bubble code={m.code} at={m.created_at} tick={tickOf(m)} /></div></div>
     <Track m={m} />
     <dl className="kv"><dt>Holat</dt><dd><St s={m.status} /></dd><dt>Narx</dt><dd>{m.mode === "test" ? "Test, bepul" : som(m.price)}</dd><dt>Amal qiladi</dt><dd>{m.ttl >= 60 ? `${Math.round(m.ttl / 60)} daqiqa` : `${m.ttl} soniya`}</dd><dt>ID</dt><dd className="t-code">{m.id}</dd></dl>

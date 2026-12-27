@@ -83,5 +83,15 @@ def norm_phone(v: str) -> str | None:
     return f"+{d}" if len(d) == 12 and d.startswith("998") and d[3:5] in OPERATORS else None
 
 
+def norm_any(v: str) -> str | None:
+    """Telegram uchun: O'zbekiston raqami yoki + bilan yozilgan istalgan davlat raqami (E.164)."""
+    if p := norm_phone(v):
+        return p
+    if not isinstance(v, str) or len(v) > 24 or not re.fullmatch(r"\s*\+[\d()\s.\-]+", v):
+        return None
+    d = re.sub(r"\D", "", v)
+    return f"+{d}" if 8 <= len(d) <= 15 and d[0] != "0" and not d.startswith("998") else None
+
+
 def mask_code(c: str) -> str:
     return c[0] + "•" * (len(c) - 2) + c[-1]
