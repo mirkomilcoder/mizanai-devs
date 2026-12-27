@@ -142,11 +142,17 @@ async def _loop(name: str, step, ev: asyncio.Event | None, sec: float) -> None:
         await (_wait(ev, sec) if ev else asyncio.sleep(sec))
 
 
+async def step_backup() -> None:
+    from . import backup
+
+    await backup.step()
+
+
 def start() -> None:
     _tasks.extend(
         asyncio.create_task(_loop(*a)) for a in (
             ("kodlar", step_messages, wake, 1.0), ("holat", step_stuck, None, 15.0),
-            ("webhook", step_hooks, hooks_wake, 5.0), ("tozalash", step_clean, None, 3600.0),
+            ("webhook", step_hooks, hooks_wake, 5.0), ("tozalash", step_clean, None, 3600.0), ("zaxira", step_backup, None, 1800.0),
         )
     )
 

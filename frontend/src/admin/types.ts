@@ -1,7 +1,7 @@
 import type { Ledger, Msg, Ticket, User, Verify } from "../lib/types";
 export type Ov = {
   users: number; new_users: number; pending: number; blocked: number; balances: number; days: { day: string; sent: number; ok: number; bad: number; income: number; cost_usd: number }[]; tickets: number; queue: number;
-  top: { id: number; name: string; surname: string; phone: string; n: number }[]; telegram_ready: boolean; telegram_error: string; telegram_balance: number | null;
+  top: { id: number; name: string; surname: string; phone: string; n: number }[]; telegram_ready: boolean; telegram_error: string; telegram_balance: number | null; sms_ready: boolean; sms_error: string; backup_error: string; sms_balance: string | null;
 };
 export type URow = { id: number; phone: string; name: string; surname: string; role: "user" | "admin"; verify: Verify; blocked: boolean; balance: number; created_at: string; last_seen_at: string | null; sent: number };
 export type UOne = {

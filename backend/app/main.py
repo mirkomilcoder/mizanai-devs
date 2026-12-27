@@ -17,7 +17,7 @@ from .core import db, limits
 from .core.config import config
 from .core.errors import ApiError
 from .core.security import hash_password, mask_code, new_id, norm_phone, rand
-from .services import gateway, reqlog, worker
+from .services import gateway, reqlog, sms, worker
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -59,6 +59,7 @@ async def life(app: FastAPI):
     await worker.stop()
     await reqlog.stop()
     await gateway.close()
+    await sms.close()
     await limits.disconnect()
     await db.disconnect()
 

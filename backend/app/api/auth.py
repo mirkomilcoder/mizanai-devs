@@ -1,6 +1,6 @@
 """Hisob ochish va kirish: faqat telefon raqami va parol.
 
-Telegram Gateway ulangan bo'lsa raqam kod bilan tasdiqlanadi (kod Telegramga boradi)."""
+Raqam kod bilan tasdiqlanadi: DevSMS ulangan bo'lsa SMS, bo'lmasa Telegram orqali."""
 
 import re
 
@@ -12,7 +12,7 @@ from ..core import db
 from ..core.errors import ApiError
 from ..core.limits import hit
 from ..core.security import check_password, hash_password, new_code, new_id, norm_phone, rand, same, sha
-from ..services import gateway, settings
+from ..services import gateway, settings, sms
 from . import deps
 
 r = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -31,6 +31,10 @@ def good_password(p: str) -> str:
     return p
 
 
+def codes_on() -> bool:
+    return sms.ready() or gateway.ready()
+
+
 def panel_only(q: Request) -> None:
     if q.headers.get("x-panel") != "1":
         raise ApiError("forbidden")
@@ -39,7 +43,7 @@ def panel_only(q: Request) -> None:
 @r.get("/config")
 async def cfg() -> dict:
     s = await settings.get()
-    return {"codes": gateway.ready(), "signup_open": s["signup_open"]}
+    return {"codes": codes_on(), "via": "sms" if sms.ready() else "telegram", "signup_open": s["signup_open"]}
 
 
 class CodeIn(BaseModel):
@@ -51,7 +55,7 @@ class CodeIn(BaseModel):
 async def send_code(b: CodeIn, q: Request) -> dict:
     panel_only(q)
     ph = phone_of(b.phone)
-    if not gateway.ready():
+    if not codes_on():
         raise ApiError("channel_off", "Hozir kod yuborib boʻlmaydi. Parolni tiklash uchun Yordamga yozing.")
     await hit(f"code:ip:{deps.ip_of(q)}", 15, 3600)
     exists = await db.pool().fetchval("SELECT 1 FROM users WHERE phone=$1", ph)
@@ -64,9 +68,15 @@ async def send_code(b: CodeIn, q: Request) -> dict:
         raise ApiError("not_found", "Bu raqam bilan hisob yoʻq.", field="phone")
     await hit(f"code:m:{ph}", 1, 55, message="Kod yuborildi. Yangisini bir daqiqadan keyin soʻrang.")
     await hit(f"code:d:{ph}", 6, 86400, message="Bugun juda koʻp kod soʻraldi. Ertaga urinib koʻring.")
+    await hit("code:all", 300, 3600)  # begona raqamlarga yog'dirib pulimizni kuydirmasin
     code, cid = new_code(), new_id("cd")
     try:
-        await gateway.send(ph, code, 300, "")
+        if sms.ready():
+            await sms.send(ph, code, b.purpose)
+        else:
+            await gateway.send(ph, code, 300, "")
+    except sms.SmsError as e:
+        raise ApiError("server_error", "SMS yuborib boʻlmadi. Birozdan keyin qayta urinib koʻring.") from e
     except gateway.GatewayError as e:
         if e.code.startswith("PHONE_N"):
             raise ApiError("phone_invalid", "Bu raqamda Telegram topilmadi. Telegram ochilgan raqamni yozing.", field="phone") from e
@@ -131,11 +141,11 @@ async def signup(b: SignupIn, q: Request, resp: Response) -> dict:
     h = await hash_password(b.password)
     try:
         async with db.pool().acquire() as c, c.transaction():
-            if gateway.ready():
+            if codes_on():
                 await use_code(c, b.code_id, ph, "signup")
             uid = await c.fetchval(
                 """INSERT INTO users (phone,phone_verified,password_hash,name,surname,age,purpose) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id""",
-                ph, gateway.ready(), h, name, surname, b.age, b.purpose.strip(),
+                ph, codes_on(), h, name, surname, b.age, b.purpose.strip(),
             )
             await c.execute("INSERT INTO projects (user_id,name,webhook_secret) VALUES ($1,'Birinchi loyiha',$2)", uid, "whsec_" + rand(32))
     except asyncpg.UniqueViolationError as e:

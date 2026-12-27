@@ -61,3 +61,17 @@
 @media (min-width:48rem){body:has(.drawer.is-open) .toasts{bottom:6rem}}
 .b-thread .b-stat .st{white-space:normal;align-items:flex-start}
 .b-dev .b-dn b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* telefon: barmoq uchun kamida 44px, kesilgan yozuv yoʻq */
+@media (max-width:47.99rem){
+  .b-tabs{justify-content:flex-start;gap:1.75rem}
+  .seg-block>button{padding-inline:.375rem;min-width:0}
+  .b-tool:not(:has(>:nth-child(3)))>.control,.b-tool>.control:has(+.chips){grid-column:1/-1}
+  .d-bar>.control:has(+.d-chips){flex-basis:100%}
+  .d-base{flex-wrap:nowrap}.d-base>.t-2{display:none}.d-base .t-code{font-size:.8125rem;white-space:nowrap;overflow-x:auto;scrollbar-width:none;min-width:0}
+  :is(input:not([type=checkbox]),textarea,select){font-size:max(1rem,1em)}
+}
+@media (pointer:coarse){
+  .link{position:relative}.link::before{content:"";position:absolute;inset:-.75rem -.375rem}
+  .p-link .link::before,p .link::before{inset:-.375rem 0}
+  .btn,.chip,.tab,.nav-si,.li-go{touch-action:manipulation}
+}

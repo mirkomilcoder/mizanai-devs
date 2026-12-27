@@ -8,9 +8,10 @@ import httpx
 import pytest
 
 from app.api import deps
-from app.core import db
+from app.core import db, limits
+from app.core.config import config
 from app.core.security import norm_phone
-from app.services import hooks, reqlog, worker
+from app.services import backup, hooks, reqlog, worker
 
 from .conftest import bal, boss, client, make, until
 
@@ -251,3 +252,38 @@ async def test_stuck_is_refunded(tg):
     await db.pool().execute("UPDATE messages SET status='sending', next_at=now()-interval '1 second' WHERE id=$1", mid)
     await worker.step_stuck()
     assert (await until(mid, "failed"))["refunded"] and await bal(u.id) == 10_000
+
+
+async def test_signup_by_sms(tg, devsms):
+    c, ph = client(), "+998977001122"
+    assert (await c.get("/api/auth/config")).json() == {"codes": True, "via": "sms", "signup_open": True}
+    cid = (await c.post("/api/auth/code", json={"phone": ph, "purpose": "signup"})).json()["id"]
+    s = devsms.sent[-1]
+    assert (s["phone"], s["type"], s["template_type"]) == ("998977001122", "universal_otp", 3) and not tg.sent
+    body = {"phone": ph, "password": "parol1234", "name": "Ali", "surname": "Valiyev", "age": 25, "purpose": "Sinov", "code_id": cid}
+    assert (await c.post("/api/auth/signup", json=body)).status_code == 400  # kodsiz ochilmaydi
+    assert (await c.post("/api/auth/code/check", json={"id": cid, "code": s["otp_code"]})).status_code == 200
+    assert (await c.post("/api/auth/signup", json=body)).status_code == 200
+    limits.reset()
+    assert (await c.post("/api/auth/code", json={"phone": ph, "purpose": "reset"})).status_code == 200 and devsms.sent[-1]["template_type"] == 2
+
+
+async def test_sms_errors(tg, devsms):
+    c, a = client(), await boss()
+    devsms.reply = (400, {"success": False, "error": "Balansda yetarli mablagʻ yoʻq"})
+    r = await c.post("/api/auth/code", json={"phone": "+998977001133", "purpose": "signup"})
+    assert r.status_code >= 500 and "mablag" not in r.text  # sabab faqat adminga
+    assert "mablag" in (await a.get("/api/admin/overview")).json()["sms_error"]
+    for i, (rep, exc) in enumerate([((400, {"success": False, "error": "nomaʼlum", "charged": True}), None), (None, httpx.ReadTimeout("t"))]):
+        devsms.reply, devsms.raise_ = rep, exc  # natija noma'lum: SMS yetgan bo'lishi mumkin, kod ishlayversin
+        cid = (await c.post("/api/auth/code", json={"phone": f"+99897700114{i}", "purpose": "signup"})).json()["id"]
+        assert (await c.post("/api/auth/code/check", json={"id": cid, "code": devsms.sent[-1]["otp_code"]})).status_code == 200
+
+
+async def test_backup(monkeypatch, tmp_path):
+    monkeypatch.setattr(config(), "backup_dir", str(tmp_path))
+    for i in range(20):
+        (tmp_path / f"devs-2020-01-{i + 1:02}.dump").write_bytes(b"x")
+    f = await backup.run()
+    assert f and f.read_bytes()[:5] == b"PGDMP" and f.stat().st_mode & 0o77 == 0
+    assert len(list(tmp_path.glob("devs-*.dump"))) == 14 and f.exists()

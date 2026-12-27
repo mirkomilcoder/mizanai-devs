@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from ..core import db
 from ..core.errors import ApiError
 from ..core.security import hash_password, rand
-from ..services import gateway, ledger, messages, settings, worker
+from ..services import gateway, ledger, messages, settings, sms, worker
 from . import deps
 from .deps import Admin
 from .panel import STATUS, P, rows, view
@@ -37,7 +37,8 @@ async def overview(a: Admin) -> dict:
     q = await c.fetchval("SELECT count(*) FROM messages WHERE status='queued'")
     top = await c.fetch("SELECT u.id,u.name,u.surname,u.phone,count(*) AS n FROM messages m JOIN users u ON u.id=m.user_id WHERE m.mode='live' AND m.created_at>now()-interval '30 days' GROUP BY u.id ORDER BY n DESC LIMIT 5")
     return {**dict(n), "days": rows(d), "tickets": t, "queue": q, "top": rows(top), "telegram_ready": gateway.ready(),
-            "telegram_error": worker.alerts.get("telegram", ""), "telegram_balance": worker.alerts.get("telegram_balance")}
+            "telegram_error": worker.alerts.get("telegram", ""), "telegram_balance": worker.alerts.get("telegram_balance"),
+            "sms_ready": sms.ready(), "sms_error": worker.alerts.get("sms", ""), "sms_balance": worker.alerts.get("sms_balance"), "backup_error": worker.alerts.get("backup", "")}
 
 
 @r.get("/users")

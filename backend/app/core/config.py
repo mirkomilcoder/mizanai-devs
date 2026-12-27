@@ -22,6 +22,7 @@ class Config(BaseSettings):
     environment: str = "production"  # development: cookie http da ham ishlaydi
     trusted_proxies: int = 1  # oldimizdagi proksilar soni (X-Forwarded-For uchun)
     db_pool: int = 15
+    backup_dir: str = ""  # masalan /data: bazaning kunlik nusxasi
     static_dir: str = "../frontend/dist"
 
     @property

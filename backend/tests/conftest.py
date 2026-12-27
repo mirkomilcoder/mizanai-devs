@@ -17,7 +17,7 @@ import redis
 from app.core import db, limits
 from app.core.config import config
 from app.main import app, life
-from app.services import gateway
+from app.services import gateway, sms
 
 H = {"x-panel": "1"}
 _mem_reset = limits.reset
@@ -73,6 +73,28 @@ def tg():
     f = FakeTelegram()
     gateway._http = httpx.AsyncClient(transport=httpx.MockTransport(f), base_url="https://gw")
     limits.reset()
+    return f
+
+
+class FakeSms:
+    """DevSMS o'rnida."""
+
+    def __init__(self):
+        self.sent, self.reply, self.raise_ = [], (200, {"success": True, "data": {"sms_id": 1, "status": "sent", "balance": 4600}}), None
+
+    def __call__(self, q: httpx.Request) -> httpx.Response:
+        assert q.headers["authorization"] == "Bearer sms-test" and q.url.path == "/api/sms/send"
+        self.sent.append(json.loads(q.content))
+        if self.raise_:
+            raise self.raise_
+        return httpx.Response(self.reply[0], json=self.reply[1])
+
+
+@pytest.fixture
+def devsms(monkeypatch):
+    f = FakeSms()
+    monkeypatch.setattr(config(), "devsms_token", "sms-test")
+    monkeypatch.setattr(sms, "_http", httpx.AsyncClient(transport=httpx.MockTransport(f)))
     return f
 
 
