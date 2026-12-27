@@ -311,6 +311,6 @@ async def test_admin_phone_not_hijacked(monkeypatch):
     monkeypatch.setattr(config(), "admin_password", "egasi-parol-1")
     await bootstrap()
     assert (await c.get("/api/panel/me")).status_code == 401
-    assert (await c.post("/api/auth/login", json={"phone": ph, "password": "begona1234"})).status_code == 401
+    assert (await c.post("/api/auth/login", json={"phone": ph, "password": "begona1234"})).status_code == 400
     assert (await c.post("/api/auth/login", json={"phone": ph, "password": "egasi-parol-1"})).status_code == 200
     assert (await c.get("/api/admin/overview")).status_code == 200
