@@ -79,4 +79,4 @@
 .c-later .prov>:is(img,svg),.c-via .radio .prov>:is(img,svg){width:70%;height:1.625rem;max-width:5.5rem;max-height:none;object-fit:contain}
 .c-other{justify-self:center;margin-top:.25rem}
 .d-lims{display:flex;gap:2rem;margin-top:1.25rem}.d-lims span{display:block;font:var(--t-caption);color:var(--c-ink-2)}.d-lims b{font:var(--t-strong);font-variant-numeric:tabular-nums}
-.d-dev .li{padding-inline:0}
+.list.d-dev{margin-inline:0}.list.d-dev .li{padding-inline:0}
