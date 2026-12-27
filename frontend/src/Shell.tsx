@@ -30,6 +30,7 @@ export type Need = { id: string; k: "bad" | "wait" | "ok"; t: string; d: string;
 export function useNeeds(): Need[] {
   const me = useMe(), h = useGet<HomeT>("/panel/home").data, t = useGet<Ticket[]>("/panel/tickets").data, out: Need[] = [];
   if (me.user.verify === "rejected") out.push({ id: "rej", k: "bad", t: "Tasdiqlash rad etildi", d: me.user.verify_reason || "Maʼlumotni toʻgʻrilab, qayta yuboring.", to: "/profil?b=tasdiq" });
+  if (me.topup?.decided_at && Date.now() - +new Date(me.topup.decided_at) < 3 * 864e5) { const x = me.topup, ok = x.status === "approved"; out.push({ id: `p${x.id}${x.status}`, k: ok ? "ok" : "bad", t: ok ? `Balansga ${som(x.amount)} tushdi` : `${som(x.amount)} uchun soʻrov rad etildi`, d: ok ? "Toʻlovingiz tasdiqlandi." : x.reason, to: "/balans" }); }
   if (h?.failed_today) out.push({ id: `f${new Date().getDate()}-${h.failed_today}`, k: "bad", t: `Bugun ${h.failed_today} ta kod yetmadi`, d: "Sababini tarixda koʻring. Pul yechilmagan.", to: "/telegram/tarix?status=xato" });
   if (h?.webhook_failed) out.push({ id: `w${h.webhook_failed}`, k: "bad", t: `Webhook ${h.webhook_failed} marta yetmadi`, d: "Serveringiz javob bermagan.", to: "/webhook" });
   if ((me.user.verify === "ok" || !me.require_verify) && me.user.balance < me.price * 20) out.push({ id: `b${me.user.balance < me.price}`, k: me.user.balance < me.price ? "bad" : "wait", t: me.user.balance < me.price ? "Balans tugadi" : "Balans kam qoldi", d: `${som(me.user.balance)}. Jonli kodlar toʻxtab qolmasin.`, to: "/balans" });
@@ -74,7 +75,7 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
     const n = (e.target as Element).closest<HTMLElement>(".nav-i,.side-mini,.me,.me-help,.proj"); if (!n || !isMini() || e.pointerType === "touch") return setTip(null);
     const r = n.getBoundingClientRect(); setTip({ t: n.classList.contains("me") ? "Profil" : n.classList.contains("side-mini") ? `Balans: ${som(me.user.balance)}` : n.querySelector("span:not(.mono-av)")?.textContent ?? "", x: r.right + 6, y: r.top + r.height / 2 });
   };
-  const wait = useGet<{ pending: number; tickets: number }>(me.user.role === "admin" ? "/admin/overview" : null, { every: admin ? 30000 : 0 }).data;
+  const wait = useGet<{ pending: number; tickets: number; asks: number }>(me.user.role === "admin" ? "/admin/overview" : null, { every: admin ? 30000 : 0 }).data;
 
   return <>
     <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById("main")?.focus(); }}>Asosiy qismga oʻtish</a>
@@ -83,7 +84,7 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
       <aside className="side" aria-label="Menyu" onPointerOver={over} onPointerLeave={() => setTip(null)} onClick={() => setTip(null)}>
         <div className="side-head"><a className="side-logo" {...link("/")} aria-label="MIZAN Devs, bosh sahifa" dangerouslySetInnerHTML={{ __html: LOGO.lockup({ size: "nav", theme }) }} />{admin ? <span className="adm-tag"><Ic n="shield" c="ic-sm" /><span>Admin panel</span></span> : projBtn("")}</div>
         <nav className="side-scroll nav" aria-label="Boʻlimlar">{admin ? <>
-          {ADM.map(([to, n, ic]) => nav(to, n, ic, to === "/admin/foydalanuvchilar" && wait?.pending ? <span className="nav-n">{wait.pending}</span> : to === "/admin/murojaatlar" && wait?.tickets ? <span className="nav-n">{wait.tickets}</span> : null))}
+          {ADM.map(([to, n, ic]) => nav(to, n, ic, to === "/admin/foydalanuvchilar" && wait?.pending ? <span className="nav-n">{wait.pending}</span> : to === "/admin/tolovlar" && wait?.asks ? <span className="nav-n">{wait.asks}</span> : to === "/admin/murojaatlar" && wait?.tickets ? <span className="nav-n">{wait.tickets}</span> : null))}
           <div className="nav-g">{nav("/", "Oʻz panelim", "back")}</div></>
           : <>{nav("/", "Bosh sahifa", "home")}
             <div className="nav-g"><div className="nav-h">Xabarlar</div>

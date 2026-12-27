@@ -1,7 +1,9 @@
 """Admin panel. Har bir amal `audit` ga yoziladi: kim, kimga, nima, qachon, qayerdan."""
 
+import re
+
 import asyncpg
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from ..core import db
@@ -36,11 +38,14 @@ async def overview(a: Admin) -> dict:
     )
     t = await c.fetchval("SELECT count(*) FROM tickets WHERE replied_at IS NULL")
     q = await c.fetchval("SELECT count(*) FROM messages WHERE status='queued'")
-    topups = await c.fetchval("SELECT COALESCE(sum(amount),0)::bigint FROM payments WHERE status='paid' AND paid_at>=($1::date::timestamp AT TIME ZONE 'Asia/Tashkent')", messages.today())
+    topups = await c.fetchval(
+        """SELECT ((SELECT COALESCE(sum(amount),0) FROM payments WHERE status='paid' AND paid_at>=x.t) + (SELECT COALESCE(sum(amount),0) FROM topups WHERE status='approved' AND decided_at>=x.t))::bigint
+           FROM (SELECT $1::date::timestamp AT TIME ZONE 'Asia/Tashkent' AS t) x""", messages.today())
+    asks = await c.fetchval("SELECT count(*) FROM topups WHERE status='pending'")
     top = await c.fetch("SELECT u.id,u.name,u.surname,u.phone,count(*) AS n FROM messages m JOIN users u ON u.id=m.user_id WHERE m.mode='live' AND m.created_at>now()-interval '30 days' GROUP BY u.id ORDER BY n DESC LIMIT 5")
     return {**dict(n), "days": rows(d), "tickets": t, "queue": q, "top": rows(top), "telegram_ready": gateway.ready(),
             "telegram_error": worker.alerts.get("telegram", ""), "telegram_balance": worker.alerts.get("telegram_balance"),
-            "pay": payments.providers(), "topups": topups, "sms_ready": sms.ready(), "sms_error": worker.alerts.get("sms", ""), "sms_balance": worker.alerts.get("sms_balance"), "backup_error": worker.alerts.get("backup", "")}
+            "pay": payments.providers(), "topups": topups, "asks": asks, "sms_ready": sms.ready(), "sms_error": worker.alerts.get("sms", ""), "sms_balance": worker.alerts.get("sms_balance"), "backup_error": worker.alerts.get("backup", "")}
 
 
 @r.get("/users")
@@ -245,6 +250,40 @@ async def pays(a: Admin, status: str = "", page: int = Query(1, ge=1, le=2000)) 
     return {"items": rows(x[:P]), "more": len(x) > P}
 
 
+@r.get("/topups")
+async def topups(a: Admin, status: str = Query("pending", pattern="^(pending|approved|rejected)$"), page: int = Query(1, ge=1, le=2000)) -> dict:
+    x = await db.pool().fetch(
+        """SELECT t.id,t.user_id,t.amount,t.payer,t.telegram,t.phone,t.status,t.reason,t.ip,t.created_at,t.decided_at,u.name||' '||u.surname AS "user",u.balance,u.blocked,d.name AS admin
+           FROM topups t JOIN users u ON u.id=t.user_id LEFT JOIN users d ON d.id=t.decided_by WHERE t.status=$1
+           ORDER BY CASE WHEN $1='pending' THEN t.id ELSE -t.id END LIMIT $2 OFFSET $3""", status, P + 1, (page - 1) * P)
+    return {"items": rows(x[:P]), "more": len(x) > P}
+
+
+@r.get("/topups/{tid}/receipt")
+async def receipt(tid: int, a: Admin) -> Response:
+    img = await db.pool().fetchval("SELECT image FROM receipts WHERE topup_id=$1", tid)
+    if img is None:
+        raise ApiError("not_found")
+    return Response(bytes(img), media_type="image/jpeg", headers={"Content-Disposition": f'inline; filename="chek-{tid}.jpg"'})
+
+
+@r.post("/topups/{tid}")
+async def topup_decide(tid: int, b: VerifyIn, a: Admin, q: Request) -> dict:
+    """Tasdiqlansa, so'ralgan summa bir marta qo'shiladi. Ikki admin bir vaqtda bossa ham."""
+    if not b.ok and len(b.reason.strip()) < 3:
+        raise ApiError("body_invalid", "Sababini yozing, foydalanuvchi koʻradi.", field="reason")
+    async with db.pool().acquire() as c, c.transaction():
+        t = await c.fetchrow(
+            "UPDATE topups SET status=$2,reason=$3,decided_at=now(),decided_by=$4 WHERE id=$1 AND status='pending' RETURNING user_id,amount",
+            tid, "approved" if b.ok else "rejected", "" if b.ok else b.reason.strip(), a["user_id"])
+        if t is None:
+            raise ApiError("conflict", "Bu soʻrov allaqachon koʻrib chiqilgan.")
+        if b.ok:
+            await ledger.move(c, t["user_id"], t["amount"], "topup", admin_id=a["user_id"], note="karta orqali", idem_key=f"topup:{tid}")
+        await note(c, a, q, "topup_ok" if b.ok else "topup_no", t["user_id"], amount=t["amount"], reason=b.reason.strip(), topup=tid)
+    return {"ok": True}
+
+
 @r.get("/tickets")
 async def tickets(a: Admin, open: bool = True) -> list[dict]:
     return rows(await db.pool().fetch(
@@ -279,6 +318,8 @@ class SetIn(BaseModel):
     signup_open: bool
     only_uz: bool
     no_vpn: bool
+    pay_card: str = Field("", max_length=30)
+    pay_card_name: str = Field("", max_length=60)
     support_contact: str = Field("", max_length=80)
 
 
@@ -292,6 +333,9 @@ async def sput(b: SetIn, a: Admin, q: Request) -> dict:
     for f, h, d, m in (("basic_daily", b.basic_hourly, b.basic_daily, b.basic_monthly), ("daily_limit", b.hourly_limit, b.daily_limit, b.monthly_limit)):
         if not h <= d <= m:
             raise ApiError("body_invalid", "Soatlik limit kunlikdan, kunlik oylikdan katta boʻlmasin.", field=f)
+    b.pay_card, b.pay_card_name = " ".join(b.pay_card.split()), b.pay_card_name.strip()
+    if b.pay_card and not re.fullmatch(r"\d{16}", b.pay_card.replace(" ", "")):
+        raise ApiError("body_invalid", "Karta raqami 16 ta raqam boʻlsin.", field="pay_card")
     old, new = await settings.get(), b.model_dump()
     async with db.pool().acquire() as c, c.transaction():
         await settings.put(c, new)

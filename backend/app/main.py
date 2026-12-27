@@ -26,7 +26,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("app")
 DIST = (Path(__file__).resolve().parents[1] / config().static_dir).resolve()
-MAX_BODY = 64 * 1024
+MAX_BODY, MAX_RECEIPT = 64 * 1024, 2 * 1024 * 1024  # chek rasmi panelda kichraytirib yuboriladi
 
 
 async def bootstrap() -> None:
@@ -148,7 +148,7 @@ class Edge:
             if m["type"] == "http.request":
                 b = m.get("body", b"")
                 size += len(b)
-                if size > MAX_BODY:
+                if size > (MAX_RECEIPT if path == "/api/panel/topups" else MAX_BODY):
                     raise ApiError("body_invalid", "Soʻrov juda katta.", status=413)
                 if logged:
                     got += b

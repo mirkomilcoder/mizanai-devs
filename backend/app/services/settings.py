@@ -17,6 +17,8 @@ DEFAULTS: dict[str, int | bool | str] = {
     "signup_open": True,
     "no_vpn": True,               # VPN, server va WARP orqali sayt ochilmaydi
     "support_contact": "",        # bloklangan qurilma egasi kimga yozadi: @nom yoki telefon
+    "pay_card": "",               # to'ldirish uchun karta raqami, bo'sh bo'lsa chek bilan to'ldirish yopiq
+    "pay_card_name": "",
     "only_uz": True,              # sayt va panelga faqat O'zbekistondan kiriladi. API kalit bilan ishlaydigan serverga tegmaydi
 }
 _cache: tuple[float, dict] | None = None

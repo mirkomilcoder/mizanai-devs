@@ -584,3 +584,39 @@ def test_country_through_tunnel(monkeypatch):
     monkeypatch.setattr(config(), "trusted_proxies", 1)
     h = [(b"x-forwarded-for", b"84.54.70.9, 8.8.8.8, 10.0.0.2"), (b"cf-connecting-ip", b"8.8.8.8"), (b"cf-ipcountry", b"US")]
     assert deps.client(Request({"type": "http", "headers": h, "client": ("172.18.0.2", 1)})) == ("8.8.8.8", "US")
+
+
+async def test_topup_with_receipt(tg):
+    adm, old, u = await boss(), await settings.get(), await make(tg, balance=0)
+    jpg = b"\xff\xd8\xff" + u.phone.encode() * 200
+    body = {"amount": 100_000, "payer": "Ali  Valiyev", "telegram": "https://t.me/ali_dev", "image": base64.b64encode(jpg).decode()}
+    settings.drop()
+    assert (await u.c.post("/api/panel/topups", json=body)).status_code == 403  # karta kiritilmagan
+    assert (await adm.put("/api/admin/settings", json={**old, "pay_card": "8600 12"})).json()["field"] == "pay_card"
+    assert (await adm.put("/api/admin/settings", json={**old, "pay_card": "8600 1234 5678 9012", "pay_card_name": "ALI V"})).status_code == 200
+    try:
+        for k, v in (("image", ""), ("image", base64.b64encode(b"<svg>" * 500).decode()), ("telegram", "ali"), ("payer", " ")):
+            assert (await u.c.post("/api/panel/topups", json={**body, k: v})).json()["field"] == k
+        big = base64.b64encode(b"\xff\xd8\xff" + b"a" * 1_000_000 + u.phone.encode()).decode()
+        assert (await u.c.post("/api/panel/topups", json={**body, "image": big + "A" * 1_000_000})).status_code in (400, 413)
+        limits.reset()
+        i = (await u.c.post("/api/panel/topups", json={**body, "phone": "+998901111111"})).json()["id"]
+        assert (await u.c.post("/api/panel/topups", json={**body, "image": big})).json()["error"] == "conflict"  # bittasi kutmoqda
+        me = (await u.c.get("/api/panel/me")).json()
+        assert me["topup"]["status"] == "pending" and me["card"]["number"] == "8600 1234 5678 9012"
+        t = next(x for x in (await adm.get("/api/admin/topups")).json()["items"] if x["id"] == i)
+        assert (t["phone"], t["telegram"], t["payer"], t["amount"]) == (u.phone, "ali_dev", "Ali Valiyev", 100_000)
+        r = await adm.get(f"/api/admin/topups/{i}/receipt")
+        assert r.content == jpg and r.headers["content-type"] == "image/jpeg"
+        assert (await u.c.get(f"/api/admin/topups/{i}/receipt")).status_code == 403  # chekni faqat admin ko'radi
+        rs = await asyncio.gather(*(adm.post(f"/api/admin/topups/{i}", json={"ok": True}) for _ in range(5)))
+        assert sorted(x.status_code for x in rs) == [200, 409, 409, 409, 409] and await bal(u.id) == 100_000
+        v = await make(tg, balance=0)  # o'sha chek boshqa hisobdan
+        assert "avval yuborilgan" in (await v.c.post("/api/panel/topups", json=body)).json()["message"]
+        j = (await v.c.post("/api/panel/topups", json={**body, "image": big})).json()["id"]
+        assert (await adm.post(f"/api/admin/topups/{j}", json={"ok": False})).json()["field"] == "reason"
+        assert (await adm.post(f"/api/admin/topups/{j}", json={"ok": False, "reason": "Chekda boshqa summa"})).status_code == 200
+        assert (await v.c.get("/api/panel/me")).json()["topup"]["reason"] == "Chekda boshqa summa" and await bal(v.id) == 0
+        assert (await v.c.post("/api/panel/topups", json={**body, "image": big})).status_code == 200  # rad etilgach qayta yuborsa bo'ladi
+    finally:
+        await adm.put("/api/admin/settings", json=old)

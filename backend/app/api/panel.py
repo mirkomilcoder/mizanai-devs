@@ -1,7 +1,11 @@
 """Foydalanuvchi paneli."""
 
+import base64
 import datetime as dt
+import hashlib
+import re
 
+import asyncpg
 from fastapi import APIRouter, Header, Query, Request
 from pydantic import BaseModel, Field
 
@@ -35,11 +39,13 @@ async def me(u: Me) -> dict:
         """SELECT p.id, p.name, p.about, p.link, p.created_at, (SELECT count(*) FROM api_keys WHERE project_id=p.id AND revoked_at IS NULL) AS keys,
              EXISTS(SELECT 1 FROM messages WHERE project_id=p.id) AS sent FROM projects p WHERE user_id=$1 ORDER BY id""", u["user_id"],
     )
+    top = await p.fetchrow("SELECT id,amount,status,reason,created_at,decided_at FROM topups WHERE user_id=$1 ORDER BY id DESC LIMIT 1", u["user_id"])
     d = dict(x)
     own = d.pop("daily_limit")
     lim = settings.limits_of(cfg, own, d["verify"] == "ok")
     return {"user": d, "projects": rows(pr), "limit": {"used": d.pop("used"), "max": lim["day"], "hour": lim["hour"], "used_hour": d.pop("used_hour"), "month": lim["month"], "used_month": d.pop("used_month")},
-            "price": cfg["price_telegram"], "require_verify": cfg["require_verify"], "full_limit": cfg["daily_limit"], "own_limit": own is not None, "levels": [settings.limits_of(cfg, None, x) for x in (False, True)], "telegram_ready": gateway.ready(), "pay": payments.providers()}
+            "price": cfg["price_telegram"], "require_verify": cfg["require_verify"], "full_limit": cfg["daily_limit"], "own_limit": own is not None, "levels": [settings.limits_of(cfg, None, x) for x in (False, True)], "telegram_ready": gateway.ready(), "pay": payments.providers(), "card": {"number": cfg["pay_card"], "name": cfg["pay_card_name"]} if cfg["pay_card"] else None,
+            "topup": dict(top) if top else None}
 
 
 class MeIn(BaseModel):
@@ -316,6 +322,44 @@ class TicketIn(BaseModel):
     topic: str = Field(min_length=2, max_length=60)
     body: str = Field(min_length=10, max_length=3000)
     ref: str = Field("", max_length=60)
+
+
+class TopupIn(BaseModel):
+    amount: int = Field(ge=10_000, le=100_000_000)
+    payer: str = Field(max_length=80)
+    telegram: str = Field(max_length=80)
+    image: str = Field(max_length=2_000_000)  # JPEG, base64
+
+
+@r.post("/topups")
+async def topup_add(b: TopupIn, u: Me, q: Request) -> dict:
+    """Karta orqali to'ldirish: chek rasmi shart. Telefon raqami hisobdan olinadi, foydalanuvchi o'zgartira olmaydi."""
+    if not (await settings.get())["pay_card"]:
+        raise ApiError("forbidden", "Karta orqali toʻldirish hozircha yopiq.")
+    payer = " ".join(b.payer.split())
+    if len(payer) < 3:
+        raise ApiError("body_invalid", "Pul oʻtkazgan odamning ismini yozing.", field="payer")
+    t = re.fullmatch(r"(?:https?://)?(?:t\.me/)?@?([A-Za-z][A-Za-z0-9_]{4,31})", b.telegram.strip())
+    if not t:
+        raise ApiError("body_invalid", "Telegram nomini toʻliq yozing, masalan @sardor_dev.", field="telegram")
+    try:
+        img = base64.b64decode(b.image, validate=True)
+    except ValueError:
+        img = b""
+    if len(img) < 1000 or not img.startswith(b"\xff\xd8\xff"):
+        raise ApiError("body_invalid", "Chek rasmini tanlang.", field="image")
+    await hit(f"topup:{u['user_id']}", 10, 3600)
+    try:
+        async with db.pool().acquire() as c, c.transaction():
+            i = await c.fetchval(
+                """INSERT INTO topups (user_id,amount,payer,telegram,phone,ip,receipt_hash) SELECT id,$2,$3,$4,phone,$5,$6 FROM users WHERE id=$1 RETURNING id""",
+                u["user_id"], b.amount, payer, t[1], deps.ip_of(q), hashlib.sha256(img).hexdigest())
+            await c.execute("INSERT INTO receipts (topup_id,image) VALUES ($1,$2)", i, img)
+    except asyncpg.UniqueViolationError as e:
+        if e.constraint_name == "topups_one_pending":
+            raise ApiError("conflict", "Avvalgi soʻrovingiz hali koʻrib chiqilmoqda.") from e
+        raise ApiError("conflict", "Bu chek avval yuborilgan. Yangi toʻlov chekini tanlang.", field="image") from e
+    return {"id": i}
 
 
 @r.get("/tickets")
