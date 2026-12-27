@@ -81,8 +81,9 @@ async def test_idempotency(tg):
     assert len(ids) == 1
     assert (await send(u, **{"idempotency-key": "k1"})).status_code == 200
     assert (await send(u, code="1111", **{"idempotency-key": "k1"})).json()["error"] == "idempotency_mismatch"
-    await until(ids.pop(), "sent")
-    assert sum(b["payload"] == next(iter(rs)).json()["id"] for b in tg.sent) == 1 and await bal(u.id) == 9840
+    mid = ids.pop()
+    await until(mid, "sent")
+    assert sum(b["payload"] == mid for b in tg.sent) == 1 and await bal(u.id) == 9840
 
 
 async def test_balance_never_negative(tg):
