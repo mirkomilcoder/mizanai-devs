@@ -3,19 +3,21 @@ import base64
 import datetime as dt
 import hashlib
 import hmac
+import ipaddress
 import json
 import time
+from pathlib import Path
 
 import httpx
 import pytest
 from starlette.requests import Request
 
 from app.api import deps
-from app.core import db, limits
+from app.core import db, geo, limits
 from app.core.config import config
 from app.core.security import norm_any, norm_phone
 from app.main import bootstrap
-from app.services import backup, hooks, payments, reqlog, settings, sms, worker
+from app.services import backup, hooks, payments, reqlog, settings, sms, trace, worker
 from app.services.messages import TZ
 
 from .conftest import bal, boss, client, make, until
@@ -442,16 +444,16 @@ async def test_hour_and_month_limits(tg):
     assert settings.limits_of(cfg, None) == {"hour": 50, "day": 100, "month": 2000}
     assert settings.limits_of(cfg, 5000) == {"hour": 2500, "day": 5000, "month": 100_000}
     assert settings.limits_of(cfg, 0)["hour"] == 0
-    await db.pool().execute("UPDATE users SET daily_limit=4 WHERE id=$1", u.id)  # soatiga 2, oyiga 80
+    await db.pool().execute("UPDATE users SET daily_limit=8 WHERE id=$1", u.id)  # soatiga 2, oyiga 120
     assert [(await send(u, to=f"+99890111223{i}")).status_code for i in range(3)] == [202, 202, 403]
     r = await send(u, to="+998901112239")
     assert r.json()["error"] == "limit_reached" and "Soatlik" in r.json()["message"] and int(r.headers["retry-after"]) <= 3600
     await db.pool().execute("UPDATE daily_usage SET hour=-1, n=1 WHERE user_id=$1", u.id)  # keyingi soat
     first = dt.datetime.now(TZ).date().replace(day=1)
-    await db.pool().execute("INSERT INTO daily_usage (user_id,day,n) VALUES ($1,$2,90) ON CONFLICT (user_id,day) DO UPDATE SET n=90", u.id, first if first != dt.datetime.now(TZ).date() else first + dt.timedelta(days=1))
+    await db.pool().execute("INSERT INTO daily_usage (user_id,day,n) VALUES ($1,$2,130) ON CONFLICT (user_id,day) DO UPDATE SET n=130", u.id, first if first != dt.datetime.now(TZ).date() else first + dt.timedelta(days=1))
     assert "Oylik" in (await send(u, to="+998901112238")).json()["message"]
     me = (await u.c.get("/api/panel/me")).json()["limit"]
-    assert (me["max"], me["hour"], me["month"]) == (4, 2, 80) and me["used_month"] >= 90
+    assert (me["max"], me["hour"], me["month"]) == (8, 2, 120) and me["used_month"] >= 130
     assert await bal(u.id) == 10_000 - 2 * 160  # rad etilganlari uchun pul yechilmadi
 
 
@@ -490,23 +492,69 @@ async def test_password_guessing(tg):
 
 
 async def test_unverified_and_multi_accounts(tg):
-    a = await make(tg, verified=False)
-    cfg = await settings.get()
-    assert settings.limits_of(cfg, None, False) == {"hour": 5, "day": 10, "month": 50}
-    r = [(await send(a, to=f"+9989022233{i:02}")).status_code for i in range(6)]
-    assert r == [202] * 5 + [403]
-    b, c = await make(tg, verified=False), await make(tg, verified=False)  # shu odamning boshqa hisoblari
-    dev = await db.pool().fetchval("SELECT device FROM users WHERE id=$1", a.id)
-    assert len(dev) == 32 and dev != await db.pool().fetchval("SELECT device FROM users WHERE id=$1", b.id)
-    await db.pool().execute("UPDATE users SET device=$1 WHERE id=ANY($2)", dev, [b.id, c.id])
-    assert [(await send(b, to=f"+9989022244{i:02}")).status_code for i in range(5)] == [202] * 5
+    adm, old = await boss(), await settings.get()
+    assert settings.limits_of(settings.DEFAULTS, None, False) == {"hour": 100, "day": 300, "month": 3000}
+    assert (await adm.put("/api/admin/settings", json={**old, "basic_hourly": 9, "basic_daily": 4})).json()["field"] == "basic_daily"
+    assert (await adm.put("/api/admin/settings", json={**old, "basic_hourly": 3, "basic_daily": 4})).status_code == 200
+    try:
+        a, b, c = await make(tg, verified=False), await make(tg, verified=False), await make(tg, verified=False)
+        assert [(await send(a, to=f"+9989022233{i:02}")).status_code for i in range(4)] == [202] * 3 + [403]
+        dev = await db.pool().fetchval("SELECT device FROM users WHERE id=$1", a.id)
+        assert len(dev) == 32 and dev != await db.pool().fetchval("SELECT device FROM users WHERE id=$1", b.id)
+        await db.pool().execute("UPDATE users SET device=$1 WHERE id=ANY($2)", dev, [b.id, c.id])  # shu odamning boshqa hisoblari
+        assert (await send(b, to="+998902224400")).status_code == 202
+        r = await send(c, to="+998902225500")
+        assert r.status_code == 403 and "umumiy limit" in r.json()["message"] and await bal(c.id) == 10_000
+        assert {x["id"] for x in (await adm.get(f"/api/admin/users/{c.id}")).json()["kin"]} >= {a.id, b.id}
+        assert c.id in [x["id"] for x in (await adm.get("/api/admin/users?f=shubhali")).json()["items"]]
+        await adm.post(f"/api/admin/users/{c.id}/verify", json={"ok": True})  # tasdiqlangach o'z limiti ochiladi
+        assert (await send(c, to="+998902225500")).status_code == 202
+    finally:
+        await adm.put("/api/admin/settings", json=old)
+
+
+async def test_devices_trace_and_block(tg):
+    u, adm = await make(tg), await boss()
+    await send(u)
+    await u.c.get("/api/panel/me", headers={"x-tz": "Europe/Berlin", "user-agent": "Mozilla iPhone Safari"})
+    await trace.flush()
+    d = (await adm.get(f"/api/admin/users/{u.id}")).json()
+    assert {x["kind"] for x in d["access"]} == {"api", "panel"} and any(x["odd_tz"] for x in d["access"]) and "device" not in d["user"]
+    assert d["projects"][0]["about"] and await db.pool().fetchval("SELECT ip FROM messages WHERE user_id=$1", u.id) == "127.0.0.1"
+    dev = await db.pool().fetchval("SELECT device FROM users WHERE id=$1", u.id)
+    # hisob bloklansa, shu qurilmadan boshqa raqam bilan ham ochib bo'lmaydi; cookie o'chirilsa ham
+    assert (await adm.post(f"/api/admin/users/{u.id}/block", json={"blocked": True, "reason": "firibgarlik"})).status_code == 200
+    new = {"phone": "+998935999001", "purpose": "signup"}
+    r = await u.c.post("/api/auth/code", json=new)
+    assert r.status_code == 403 and r.json()["error"] == "device_blocked" and dev[:8].upper() in r.json()["message"]
+    assert (await client().post("/api/auth/code", json=new, headers={"x-device": dev})).json()["error"] == "device_blocked"
+    assert (await adm.get("/api/admin/devices")).json()[0]["reason"] == "firibgarlik"
+    assert (await adm.post("/api/admin/devices/open", json={"device": dev[:8].upper()})).status_code == 200
     limits.reset()
-    r = await send(c, to="+998902225500")
-    assert r.status_code == 403 and "umumiy limit" in r.json()["message"] and await bal(c.id) == 10_000
-    adm = await boss()
-    assert (await adm.get(f"/api/admin/users/{c.id}")).json()["user"]["same_device"] == 2
-    await adm.post(f"/api/admin/users/{c.id}/verify", json={"ok": True})  # tasdiqlangach o'z limiti ochiladi
-    assert (await send(c, to="+998902225500")).status_code == 202
+    assert (await u.c.post("/api/auth/code", json=new)).status_code == 200
+
+
+async def test_guessing_blocks_device_and_many_accounts(tg):
+    c = client()
+    c.cookies.set("mizan_dev", "a" * 32)
+    for i in range(26):
+        r = await c.post("/api/auth/login", json={"phone": f"+9989150000{i:02}", "password": "xato1234"})
+    assert r.json()["error"] == "device_blocked"
+    assert (await c.post("/api/auth/code", json={"phone": "+998935999002", "purpose": "signup"})).json()["error"] == "device_blocked"
+    x = [await make(tg, balance=0) for _ in range(3)]
+    await db.pool().execute("UPDATE users SET device=$1 WHERE id=ANY($2)", "b" * 32, [i.id for i in x])
+    c = client()
+    c.cookies.set("mizan_dev", "b" * 32)
+    r = await c.post("/api/auth/code", json={"phone": "+998935999003", "purpose": "signup"})
+    assert r.status_code == 403 and "koʻp hisob" in r.json()["message"]
+
+
+async def test_project_info_required(tg):
+    u = await make(tg)
+    await db.pool().execute("UPDATE projects SET about='' WHERE id=$1", u.project)
+    r = await send(u)
+    assert r.json()["error"] == "project_info" and await bal(u.id) == 10_000
+    assert (await u.c.put("/api/panel/project", json={"name": "Bot", "about": "qisqa"})).json()["field"] == "about"
 
 
 async def test_only_uzbekistan(tg, monkeypatch):
@@ -525,6 +573,9 @@ async def test_only_uzbekistan(tg, monkeypatch):
     cf = {"x-forwarded-for": "8.8.8.8, 162.158.1.1", "cf-connecting-ip": "8.8.8.8"}
     assert (await c.get("/api/auth/config", headers={**cf, "cf-ipcountry": "UZ"})).status_code == 200
     assert (await c.get("/api/auth/config", headers={**cf, "cf-ipcountry": "US"})).status_code == 403
+    vpn = {"x-forwarded-for": str(ipaddress.ip_network(Path(geo.__file__).with_name("vpn.txt").read_text().split()[0]).network_address)}
+    assert (await c.get("/api/auth/config", headers=vpn)).json()["error"] == "vpn_blocked" and "VPN bilan" in (await c.get("/", headers=vpn)).text
+    assert geo.wall("104.28.1.1", "UZ") == "vpn" and geo.wall("127.0.0.1") == "" and geo.wall("", "") == ""
     monkeypatch.setattr(config(), "geo_off", True)
     assert (await c.get("/api/auth/config", headers=us)).status_code == 200
 

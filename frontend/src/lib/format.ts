@@ -44,3 +44,4 @@ export const toErr = (v: string) => (isAbroad(v) ? (v.length < 9 ? "Raqam toʻli
 export const initials = (a = "", b = "") => ((a[0] || "?") + (b[0] || "")).toUpperCase();
 export const newCode = () => String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
 export const uid = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+export const device = (a: string) => { const s = /iPhone/.test(a) ? "iPhone" : /iPad/.test(a) ? "iPad" : /Android/.test(a) ? "Android" : /Windows/.test(a) ? "Windows" : /Mac OS/.test(a) ? "Mac" : /Linux/.test(a) ? "Linux" : "Qurilma", b = /Edg\//.test(a) ? "Edge" : /OPR\//.test(a) ? "Opera" : /YaBrowser/.test(a) ? "Yandex" : /Firefox|FxiOS/.test(a) ? "Firefox" : /Chrome|CriOS/.test(a) ? "Chrome" : /Safari/.test(a) ? "Safari" : ""; return b ? `${s}, ${b}` : s; };

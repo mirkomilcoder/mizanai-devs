@@ -67,5 +67,15 @@ async def hit(key: str, limit: int, window: int, code: str = "too_many", message
         raise ApiError(code, message, retry_after=max(1, left))
 
 
+async def clear(key: str) -> None:
+    """To'g'ri parol yozilganda oldingi xato urinishlar unutiladi."""
+    _mem.pop(key, None)
+    if _redis is not None:
+        try:
+            await _redis.delete(f"rl:{key}")
+        except Exception:
+            log.warning("Redis javob bermadi")
+
+
 def reset() -> None:
     _mem.clear()

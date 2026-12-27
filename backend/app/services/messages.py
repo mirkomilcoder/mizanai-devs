@@ -44,7 +44,7 @@ def public(m, *, brief: bool = False) -> dict:
 
 
 async def accept(
-    *, user_id: int, project_id: int, key_id: int | None, mode: str, to: str, code: str, ttl: int = 300, idem: str | None = None,
+    *, user_id: int, project_id: int, key_id: int | None, mode: str, to: str, code: str, ttl: int = 300, idem: str | None = None, ip: str = "",
 ) -> tuple[asyncpg.Record, bool]:
     """Xabarni qabul qiladi, pulni yechadi, navbatga qo'yadi. (xabar, yangimi) qaytaradi."""
     phone = norm_any(to)
@@ -78,12 +78,14 @@ async def accept(
     mid = new_id("tg")
     try:
         async with p.acquire() as c, c.transaction():
-            u = await c.fetchrow("SELECT blocked, verify, daily_limit, device, signup_ip FROM users WHERE id=$1 FOR NO KEY UPDATE", user_id)
+            u = await c.fetchrow("SELECT blocked, verify, daily_limit, device, signup_ip, role, (SELECT about FROM projects WHERE id=$2) AS about FROM users WHERE id=$1 FOR NO KEY UPDATE", user_id, project_id)
             if u is None or u["blocked"]:
                 raise ApiError("blocked")
             if live:
                 if cfg["require_verify"] and u["verify"] != "ok":
                     raise ApiError("not_verified")
+                if not u["about"] and u["role"] != "admin":
+                    raise ApiError("project_info")
                 ok = u["verify"] == "ok"
                 lim, now = settings.limits_of(cfg, u["daily_limit"], ok), dt.datetime.now(TZ)
                 n = await c.fetchrow(
@@ -107,9 +109,9 @@ async def accept(
                     if s["dev"] > lim["day"] or s["ip"] > lim["day"] * 5:
                         raise ApiError("limit_reached", "Tasdiqlanmagan hisoblarning umumiy limiti tugadi. Hisobingizni tasdiqlang yoki ertaga qayta urinib koʻring.")
             m = await c.fetchrow(
-                """INSERT INTO messages (id,user_id,project_id,key_id,mode,phone,code,code_mask,ttl,price,idem_key)
-                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *""",
-                mid, user_id, project_id, key_id, mode, phone, code, mask_code(code), ttl, price, idem,
+                """INSERT INTO messages (id,user_id,project_id,key_id,mode,phone,code,code_mask,ttl,price,idem_key,ip)
+                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *""",
+                mid, user_id, project_id, key_id, mode, phone, code, mask_code(code), ttl, price, idem, ip,
             )
             if price:
                 await ledger.move(c, user_id, -price, "message", message_id=mid)

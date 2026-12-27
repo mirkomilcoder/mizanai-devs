@@ -2,7 +2,7 @@
 
 Tasdiqlash kodlarini Telegram orqali yuborish xizmati: ochiq API, foydalanuvchi paneli va admin panel.
 
-Oʻzbekiston IP roʻyxati (`backend/app/core/uz.txt`): [ip-location-db geo-whois-asn-country](https://github.com/sapics/ip-location-db), CC BY 4.0, [NRO](https://www.nro.net/). Yarim yilda bir yangilanadi.
+Oʻzbekiston IP roʻyxati (`backend/app/core/uz.txt`): [ip-location-db geo-whois-asn-country](https://github.com/sapics/ip-location-db), CC BY 4.0, [NRO](https://www.nro.net/). VPN va hosting tarmoqlari (`vpn.txt`): shu loyihaning asn bazasi, [RouteViews](https://www.routeviews.org/) va [DB-IP](https://db-ip.com/), CC BY 4.0. Ikkalasi yarim yilda bir yangilanadi.
 
 ## Ishga tushirish
 1. Hostingda shu repodan servis oching (Dockerfile, port 8080, sogʻliq manzili `/health`, disk `/data`) va PostgreSQL 16 qoʻshing.

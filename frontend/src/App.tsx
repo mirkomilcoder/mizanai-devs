@@ -30,6 +30,7 @@ export const ROUTES: Record<string, ReturnType<typeof make>> = {
   "/admin/xabarlar": make("Admin: xabarlar", () => import("./admin/Messages"), { admin: true }),
   "/admin/tolovlar": make("Admin: toʻlovlar", () => import("./admin/Payments"), { admin: true }),
   "/admin/murojaatlar": make("Admin: murojaatlar", () => import("./admin/Tickets"), { admin: true }),
+  "/admin/xavfsizlik": make("Admin: xavfsizlik", () => import("./admin/Security"), { admin: true }),
   "/admin/sozlamalar": make("Admin: sozlamalar", () => import("./admin/Settings"), { admin: true }),
   "/admin/jurnal": make("Admin: jurnal", () => import("./admin/Audit"), { admin: true }),
 };

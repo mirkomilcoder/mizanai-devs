@@ -3,17 +3,19 @@
 import datetime as dt
 import ipaddress
 import logging
+import re
 import secrets
 import time
 from typing import Annotated
 
 from fastapi import Depends, Request, Response
 
-from ..core import db
+from ..core import db, geo
 from ..core.config import config
 from ..core.errors import ApiError
 from ..core.limits import hit
 from ..core.security import sha
+from ..services import settings, trace
 
 COOKIE = "mizan_devs"
 DAYS, MAX_DEVICES = 30, 10
@@ -39,11 +41,6 @@ def _put(cache: dict, k: str, v: object) -> None:
 
 
 log = logging.getLogger("devs.ip")
-# Cloudflare manzillari (cloudflare.com/ips). CF-Connecting-IP ga faqat so'rov chindan Cloudflare'dan kelgan bo'lsa ishonamiz
-CF = [ipaddress.ip_network(i) for i in (
-    "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22", "141.101.64.0/18", "108.162.192.0/18", "190.93.240.0/20",
-    "188.114.96.0/20", "197.234.240.0/22", "198.41.128.0/17", "162.158.0.0/15", "104.16.0.0/13", "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
-    "2400:cb00::/32", "2606:4700::/32", "2803:f800::/32", "2405:b500::/32", "2405:8100::/32", "2a06:98c0::/29", "2c0f:f248::/32")]
 _seen: set[str] = set()
 
 
@@ -68,7 +65,7 @@ def client(r: Request) -> tuple[str, str]:
     chain = [*(_addr(i) for i in r.headers.get("x-forwarded-for", "").split(",") if i.strip()), peer]
     kinds, out, land = [], None, ""
     for a in reversed(chain):
-        kind = "?" if a is None else "ichki" if not a.is_global else "cloudflare" if any(a in n for n in CF if n.version == a.version) else "mijoz"
+        kind = "?" if a is None else "ichki" if not a.is_global else "cloudflare" if geo.CF.has(a) else "mijoz"
         kinds.append(kind)
         if kind == "ichki":
             continue
@@ -94,21 +91,44 @@ def _short(a: ipaddress.IPv4Address | ipaddress.IPv6Address | None) -> str:
 async def open_session(r: Request, resp: Response, user_id: int) -> None:
     tok = secrets.token_urlsafe(32)
     await db.pool().execute(
-        "INSERT INTO sessions (id,user_id,ip,agent,expires_at) VALUES ($1,$2,$3,$4,$5)",
-        sha(tok), user_id, ip_of(r), r.headers.get("user-agent", "")[:200], dt.datetime.now(dt.UTC) + dt.timedelta(days=DAYS),
+        "INSERT INTO sessions (id,user_id,ip,agent,expires_at,device) VALUES ($1,$2,$3,$4,$5,$6)",
+        sha(tok), user_id, ip_of(r), r.headers.get("user-agent", "")[:200], dt.datetime.now(dt.UTC) + dt.timedelta(days=DAYS), device_of(r, resp),
     )
     await db.pool().execute(  # eng eski qurilmalar chiqariladi
         "DELETE FROM sessions WHERE user_id=$1 AND id NOT IN (SELECT id FROM sessions WHERE user_id=$1 ORDER BY created_at DESC LIMIT $2)", user_id, MAX_DEVICES)
     resp.set_cookie(COOKIE, tok, max_age=DAYS * 86400, httponly=True, secure=not config().dev, samesite="lax", path="/")
 
 
-def device_of(r: Request, resp: Response) -> str:
-    """Brauzerning tasodifiy belgisi: bitta odam ochgan hisoblarni bog'lash uchun, boshqa narsaga ishlatilmaydi."""
-    v = r.cookies.get("mizan_dev", "")
-    if not (len(v) == 32 and v.isascii() and v.isalnum()):
-        v = secrets.token_hex(16)
+def device_of(r: Request, resp: Response | None = None) -> str:
+    """Brauzerning tasodifiy belgisi. Cookie o'chirilsa, panel localStorage dagi nusxasini sarlavhada yuboradi."""
+    if v := getattr(r.state, "device", ""):  # shu so'rovda allaqachon berilgan
+        return v
+    v = next((x for x in (r.cookies.get("mizan_dev", ""), r.headers.get("x-device", "")) if re.fullmatch(r"[0-9a-z]{32}", x)), "")
+    if resp is not None:
+        v = v or secrets.token_hex(16)
+        r.state.device = v
         resp.set_cookie("mizan_dev", v, max_age=400 * 86400, httponly=True, secure=not config().dev, samesite="lax", path="/")
     return v
+
+
+async def device_blocked(device: str) -> ApiError:
+    c = str((await settings.get())["support_contact"])
+    return ApiError("device_blocked", f"Qurilmangiz xavfli deb topildi. Iltimos, adminga bogʻlaning{f': {c}' if c else ''}. Qurilma kodi: {device[:8].upper()}")
+
+
+async def check_device(r: Request) -> None:
+    """Hisob ochish va kod olishdan oldin. Cookie va localStorage dagi belgining biri bloklangan bo'lsa ham o'tmaydi."""
+    v = [x for x in (r.cookies.get("mizan_dev", ""), r.headers.get("x-device", "")) if x]
+    if v and (d := await db.pool().fetchval("SELECT device FROM device_blocks WHERE device=ANY($1::text[]) LIMIT 1", v)):
+        raise await device_blocked(d)
+
+
+async def block_device(device: str, reason: str, user_id: int | None = None) -> None:
+    """Avtomatik blok. Admin kirgan qurilma bloklanmaydi."""
+    if device and not await db.pool().fetchval("SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.device=$1 AND u.role='admin' LIMIT 1", device):
+        await db.pool().execute("INSERT INTO device_blocks (device,reason,user_id,auto) VALUES ($1,$2,$3,true) ON CONFLICT DO NOTHING", device, reason, user_id)
+        forget()
+        log.warning("Qurilma bloklandi: %s", reason)
 
 
 async def session(r: Request):
@@ -119,16 +139,22 @@ async def session(r: Request):
     if not tok:
         raise ApiError("login_required")
     h = sha(tok)
+    ip, land = client(r)
     if (c := _sess.get(h)) and c[0] > time.monotonic():
+        trace.note(c[1]["user_id"], "panel", ip, c[1]["device"], land, r.headers.get("user-agent", ""), r.headers.get("x-tz", ""))  # type: ignore[index]
         return c[1]
     u = await db.pool().fetchrow(
-        """SELECT s.id AS sid, u.id AS user_id, u.role, u.blocked, u.last_seen_at FROM sessions s JOIN users u ON u.id=s.user_id
+        """SELECT s.id AS sid, u.id AS user_id, u.role, u.blocked, u.last_seen_at, s.device,
+             u.role<>'admin' AND s.device<>'' AND EXISTS(SELECT 1 FROM device_blocks b WHERE b.device=s.device) AS risky FROM sessions s JOIN users u ON u.id=s.user_id
            WHERE s.id=$1 AND s.expires_at>now()""", h,
     )
     if u is None:
         raise ApiError("login_required")
     if u["blocked"]:
         raise ApiError("blocked")
+    if u["risky"]:
+        raise await device_blocked(u["device"])
+    trace.note(u["user_id"], "panel", ip, u["device"], land, r.headers.get("user-agent", ""), r.headers.get("x-tz", ""))
     if u["last_seen_at"] is None or dt.datetime.now(dt.UTC) - u["last_seen_at"] > dt.timedelta(minutes=5):
         await db.pool().execute("UPDATE users SET last_seen_at=now() WHERE id=$1", u["user_id"])
         await db.pool().execute("UPDATE sessions SET expires_at=now()+make_interval(days => $2) WHERE id=$1", h, DAYS)
@@ -189,6 +215,7 @@ async def api_key(r: Request):
     r.state.key = k
     if k["blocked"]:  # type: ignore[index]
         raise ApiError("blocked")
+    trace.note(k["user_id"], "api", *(lambda c: (c[0], "", c[1]))(client(r)), r.headers.get("user-agent", ""), "")  # type: ignore[index]
     await hit(f"key:{k['id']}", 20, 1)  # type: ignore[index]
     return k
 

@@ -4,8 +4,8 @@ export type User = {
   id: number; phone: string; phone_verified: boolean; name: string; surname: string; age: number; purpose: string; role: "user" | "admin";
   verify: Verify; verify_reason: string; verify_requested_at: string | null; verified_at: string | null; balance: number; created_at: string;
 };
-export type ProjectT = { id: number; name: string; created_at: string; keys: number; sent: boolean };
-export type Me = { user: User; projects: ProjectT[]; limit: { used: number; max: number; hour: number; used_hour: number; month: number; used_month: number }; price: number; require_verify: boolean; full_limit: number; telegram_ready: boolean; pay: Prov[] };
+export type ProjectT = { id: number; name: string; about: string; link: string; created_at: string; keys: number; sent: boolean };
+export type Me = { user: User; projects: ProjectT[]; limit: { used: number; max: number; hour: number; used_hour: number; month: number; used_month: number }; price: number; require_verify: boolean; full_limit: number; own_limit: boolean; levels: { hour: number; day: number; month: number }[]; telegram_ready: boolean; pay: Prov[] };
 export type MStatus = "queued" | "sent" | "delivered" | "read" | "failed";
 export type Msg = {
   id: string; channel: "telegram"; to: string; status: MStatus; price: number; mode: Mode; created_at: string; sent_at: string | null; delivered_at: string | null;

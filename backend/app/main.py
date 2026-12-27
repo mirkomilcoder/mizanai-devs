@@ -20,7 +20,7 @@ from .core import db, geo, limits
 from .core.config import config
 from .core.errors import ApiError
 from .core.security import hash_password, mask_code, new_id, norm_phone, rand
-from .services import gateway, reqlog, settings, sms, worker
+from .services import gateway, reqlog, settings, sms, trace, worker
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -74,6 +74,7 @@ async def life(app: FastAPI):
     yield
     await worker.stop()
     await reqlog.stop()
+    await trace.flush()
     await gateway.close()
     await sms.close()
     await limits.disconnect()
@@ -119,12 +120,13 @@ HEADERS = [(b"x-content-type-options", b"nosniff"), (b"referrer-policy", b"same-
            (b"strict-transport-security", b"max-age=31536000"), (b"content-security-policy", CSP.encode())]
 
 
-async def abroad(q: Request) -> bool:
+async def wall(q: Request) -> str:
     """Sayt, panel va kirish chet eldan yopiq. Ochiq qoladi: mijoz serveri uchun /api/v1, to'lov tizimlari /hooks, /health, fayllar."""
     p = q.url.path
     if p.startswith(("/api/v1/", "/hooks/", "/assets/")) or p == "/health" or (not p.startswith("/api/") and "." in p.rsplit("/", 1)[-1]):
-        return False
-    return not config().geo_off and geo.foreign(*deps.client(q)) and bool((await settings.get())["only_uz"])
+        return ""
+    k = "" if config().geo_off else geo.wall(*deps.client(q))
+    return k if k and (await settings.get())["only_uz" if k == "abroad" else "no_vpn"] else ""
 
 
 class Edge:
@@ -165,10 +167,10 @@ class Edge:
             await send(m)
 
         try:
-            if await abroad(Request(scope)):
+            if w := await wall(Request(scope)):
                 if path.startswith("/api/"):
-                    raise ApiError("region_blocked")
-                return await HTMLResponse(geo.PAGE, 403, headers={"Cache-Control": "no-store"})(scope, receive, tx)
+                    raise ApiError("region_blocked" if w == "abroad" else "vpn_blocked")
+                return await HTMLResponse(geo.page(w), 403, headers={"Cache-Control": "no-store"})(scope, receive, tx)
             await self.app(scope, rx, tx)
         except ApiError as e:
             if not started:

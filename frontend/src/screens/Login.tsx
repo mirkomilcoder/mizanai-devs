@@ -4,6 +4,7 @@ import { get, post, type ApiErr } from "../lib/api";
 import { nice, telErr } from "../lib/format";
 import { signedIn } from "../lib/me";
 import { go } from "../lib/router";
+import { getState } from "../lib/store";
 import { B, Field, Html, Pass, Seg, Tel } from "../ui/kit";
 import { PURPOSE } from "../lib/texts";
 
@@ -22,7 +23,7 @@ function Scene() {
 
 export default function Login() {
   const [cfg, setCfg] = useState<Cfg | null>(null), [flow, setFlow] = useState<"in" | "up" | "re">("in"), [step, setStep] = useState<Step>("tel");
-  const [f, setF] = useState({ tel: "", pw: "", pw2: "", code: "", id: "", name: "", surname: "", age: "", purpose: "", other: "" }), [bad, setBad] = useState<Record<string, string>>({}), [top, setTop] = useState("");
+  const [f, setF] = useState({ tel: "", pw: "", pw2: "", code: "", id: "", name: "", surname: "", age: "", purpose: "", other: "" }), [bad, setBad] = useState<Record<string, string>>({}), [top, setTop] = useState(() => getState().wall);
   const [busy, setBusy] = useState(false), [show, setShow] = useState(false), [left, setLeft] = useState(0), box = useRef<HTMLDivElement>(null), first = useRef(true);
   const set = (k: keyof typeof f) => (v: string) => { setF((x) => ({ ...x, [k]: v })); setTop(""); setBad((b) => (b[k] ? { ...b, [k]: "" } : b)); };
   const steps: Step[] = cfg?.codes ? ["tel", "code", "pw", "me"] : ["tel", "pw", "me"];
@@ -78,7 +79,7 @@ export default function Login() {
             : <><div className="f-two"><Field label="Ism" value={f.name} maxLength={60} autoComplete="given-name" err={bad.name} onChange={(e) => set("name")(e.target.value)} /><Field label="Familiya" value={f.surname} maxLength={60} autoComplete="family-name" err={bad.surname} onChange={(e) => set("surname")(e.target.value)} /></div>
               <Field label="Yoshingiz" c="f-age" inputMode="numeric" maxLength={3} suf="yosh" value={f.age} err={bad.age} onChange={(e) => set("age")(e.target.value.replace(/\D/g, ""))} />
               <fieldset className={`field ${bad.purpose ? "is-bad" : ""}`}><legend className="field-l">Bizga nima uchun kirdingiz</legend><div className="chips f-why">{PURPOSE.map((p) => <button key={p} type="button" className="chip" aria-pressed={f.purpose === p} onClick={() => set("purpose")(p)}>{p}</button>)}</div>
-                {f.purpose === "Boshqa" && <div className="control f-other"><input aria-label="Maqsadingiz" placeholder="Qisqacha yozing" maxLength={80} value={f.other} onChange={(e) => { set("other")(e.target.value); setBad((b) => ({ ...b, purpose: "" })); }} /></div>}{bad.purpose && <p className="field-e" role="alert">{bad.purpose}</p>}</fieldset>{btn("Hisobni ochish")}</>}
+                {f.purpose === "Boshqa" && <div className="control f-other"><input aria-label="Maqsadingiz" placeholder="Qisqacha yozing" maxLength={80} value={f.other} onChange={(e) => { set("other")(e.target.value); setBad((b) => ({ ...b, purpose: "" })); }} /></div>}{bad.purpose && <p className="field-e" role="alert">{bad.purpose}</p>}</fieldset>{btn("Hisobni ochish")}<p className="t-caption t-2 f-rules">Hisob ochib, <a className="link" href="/qoidalar.html" target="_blank" rel="noopener">foydalanish qoidalari</a>ga rozilik berasiz.</p></>}
     </form></>;
   return <main className="a-in"><Scene /><div className="a-inb f-inb"><h1 className="a-h"><span className="a-word" role="img" aria-label="MIZAN Devs"><Html c="a-w1" h={MZ.wordSVG()} /><Html c="a-w2" h={LOGO.devsSVG()} /></span></h1><p className="a-line">Tasdiqlash kodlari Telegram orqali, bitta kalit bilan</p><div className="f-box" ref={box}>{body}</div></div></main>;
 }

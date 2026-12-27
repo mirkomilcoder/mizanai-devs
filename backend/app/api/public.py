@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict
 from ..core import db
 from ..core.errors import ApiError
 from ..services import gateway, messages, payments
+from . import deps
 from .deps import Key
 
 r = APIRouter(prefix="/api/v1", tags=["API"])
@@ -22,10 +23,10 @@ class SendIn(BaseModel):
 
 
 @r.post("/telegram/send", status_code=202, summary="Telegram orqali kod yuborish")
-async def telegram_send(b: SendIn, k: Key, resp: Response, idempotency_key: str | None = Header(None, max_length=100)) -> dict:
+async def telegram_send(b: SendIn, k: Key, q: Request, resp: Response, idempotency_key: str | None = Header(None, max_length=100)) -> dict:
     m, new = await messages.accept(
         user_id=k["user_id"], project_id=k["project_id"], key_id=k["id"], mode=k["mode"],
-        to=str(b.to), code=str(b.code), ttl=b.ttl, idem=idempotency_key,
+        to=str(b.to), code=str(b.code), ttl=b.ttl, idem=idempotency_key, ip=deps.ip_of(q),
     )
     if not new:
         resp.status_code = 200

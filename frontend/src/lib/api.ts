@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { getState, setState } from "./store";
+import { getState, ls, setState } from "./store";
 import type { Paged } from "./types";
 
 export class ApiErr extends Error {
@@ -8,8 +8,12 @@ export class ApiErr extends Error {
 const early = (window as unknown as { __early?: Record<string, Promise<Response | undefined> | undefined> }).__early ?? {};
 const OFFLINE = () => new ApiErr("offline", "Internet aloqasi uzildi. Qayta urinib koʻring.");
 
+const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+/** Qurilma belgisi: tasodifiy, himoya uchun. Cookie oʻchirilsa ham server shu qurilmani taniydi */
+const DEVICE = (() => { let v = ls.get("device") ?? ""; if (!/^[0-9a-f]{32}$/.test(v)) { v = [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, "0")).join(""); ls.set("device", v); } return v; })();
+
 export async function call<T = unknown>(method: string, path: string, body?: unknown, head: Record<string, string> = {}): Promise<T> {
-  const s = getState(), h: Record<string, string> = { "X-Panel": "1", "X-Mode": s.mode, ...head };
+  const s = getState(), h: Record<string, string> = { "X-Panel": "1", "X-Mode": s.mode, "X-Device": DEVICE, "X-TZ": TZ, ...head };
   if (s.project) h["X-Project"] = String(s.project);
   if (body !== undefined) h["Content-Type"] = "application/json";
   let r: Response | undefined;
@@ -19,7 +23,8 @@ export async function call<T = unknown>(method: string, path: string, body?: unk
   } catch { throw OFFLINE(); }
   const j = await r.json().catch(() => null);
   if (r.ok) return j as T;
-  if (j?.error === "region_blocked" && Date.now() - Number(sessionStorage.getItem("dv.geo") || 0) > 10000) { sessionStorage.setItem("dv.geo", String(Date.now())); location.reload(); } // server "faqat Oʻzbekiston" sahifasini beradi
+  if (j?.error === "device_blocked" && getState().auth !== "out") { cache.clear(); setState({ auth: "out", me: null, wall: j.message }); }
+  if ((j?.error === "region_blocked" || j?.error === "vpn_blocked") && Date.now() - Number(sessionStorage.getItem("dv.geo") || 0) > 10000) { sessionStorage.setItem("dv.geo", String(Date.now())); location.reload(); } // server sababini aytadigan sahifani beradi
   if (r.status === 401 && getState().auth === "in") { cache.clear(); setState({ auth: "out", me: null }); }
   throw new ApiErr(j?.error ?? "server_error", j?.message ?? "Server javob bermadi. Birozdan keyin qayta urinib koʻring.", r.status, j?.field ?? "", Number(r.headers.get("retry-after") || 0));
 }

@@ -11,12 +11,15 @@ from pydantic import BaseModel, Field
 from ..core import db
 from ..core.config import config
 from ..core.errors import ApiError
-from ..core.limits import hit
+from ..core.limits import clear, hit
 from ..core.security import check_password, hash_password, new_code, new_id, norm_phone, rand, same, sha
 from ..services import gateway, settings, sms
 from . import deps
 
 r = APIRouter(prefix="/api/auth", tags=["auth"])
+
+
+MAX_ACCOUNTS = 3  # bitta qurilmadan
 
 
 def phone_of(v: str) -> str:
@@ -30,6 +33,13 @@ def good_password(p: str) -> str:
     if not 8 <= len(p) <= 128 or not re.search(r"[^\W\d_]", p) or not re.search(r"\d", p):
         raise ApiError("body_invalid", "Parol kamida 8 ta belgi, ichida harf va raqam boʻlsin.", field="password")
     return p
+
+
+async def few_accounts(q: Request) -> None:
+    dev = deps.device_of(q)
+    if dev and await db.pool().fetchval("SELECT count(*) FROM users WHERE device=$1", dev) >= MAX_ACCOUNTS:
+        e = await deps.device_blocked(dev)
+        raise ApiError("device_blocked", e.message.replace("Qurilmangiz xavfli deb topildi", "Bu qurilmadan koʻp hisob ochilgan"))
 
 
 def codes_on() -> bool:
@@ -62,6 +72,7 @@ async def send_code(b: CodeIn, q: Request) -> dict:
     ph = phone_of(b.phone)
     if not codes_on():
         raise ApiError("channel_off", "Hozir kod yuborib boʻlmaydi. Parolni tiklash uchun Yordamga yozing.")
+    await deps.check_device(q)
     await hit(f"code:ip:{deps.ip_of(q)}", 15, 3600)
     exists = await db.pool().fetchval("SELECT 1 FROM users WHERE phone=$1", ph)
     if b.purpose == "signup":
@@ -69,6 +80,7 @@ async def send_code(b: CodeIn, q: Request) -> dict:
             raise ApiError("forbidden", "Hozircha yangi hisob ochish yopiq.")
         if exists:
             raise ApiError("conflict", "Bu raqamda hisob bor. “Kirish” ni tanlang.", field="phone")
+        await few_accounts(q)
     elif not exists:
         raise ApiError("not_found", "Bu raqam bilan hisob yoʻq.", field="phone")
     await hit(f"code:m:{ph}", 1, 55, message="Kod yuborildi. Yangisini bir daqiqadan keyin soʻrang.")
@@ -136,6 +148,8 @@ async def signup(b: SignupIn, q: Request, resp: Response) -> dict:
     panel_only(q)
     ph = phone_of(b.phone)
     good_password(b.password)
+    await deps.check_device(q)
+    await few_accounts(q)
     name, surname = b.name.strip(), b.surname.strip()
     if len(name) < 2:
         raise ApiError("body_invalid", "Ismingizni yozing.", field="name")
@@ -151,7 +165,7 @@ async def signup(b: SignupIn, q: Request, resp: Response) -> dict:
             if codes_on():
                 await use_code(c, b.code_id, ph, "signup")
             uid = await c.fetchval(
-                """INSERT INTO users (phone,phone_verified,password_hash,name,surname,age,purpose,signup_ip,device) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id""",
+                """INSERT INTO users (phone,phone_verified,password_hash,name,surname,age,purpose,signup_ip,device,terms_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now()) RETURNING id""",
                 ph, codes_on(), h, name, surname, b.age, b.purpose.strip(), deps.ip_of(q), deps.device_of(q, resp),
             )
             await c.execute("INSERT INTO projects (user_id,name,webhook_secret) VALUES ($1,'Birinchi loyiha',$2)", uid, "whsec_" + rand(32))
@@ -174,11 +188,21 @@ async def login(b: LoginIn, q: Request, resp: Response) -> dict:
     await hit(f"login:ip:{ip}", 40, 900)
     await hit(f"login:{ph}:{ip}", 8, 900, message="Koʻp marta notoʻgʻri urinildi. 15 daqiqadan keyin qayta urinib koʻring.")
     await hit(f"login:{ph}", 50, 3600)
-    u = await db.pool().fetchrow("SELECT id, password_hash, blocked, block_reason FROM users WHERE phone=$1", ph)
+    u = await db.pool().fetchrow("SELECT id, password_hash, blocked, block_reason, role FROM users WHERE phone=$1", ph)
     if not await check_password(u["password_hash"] if u else None, b.password):
+        if dev := deps.device_of(q):
+            try:
+                await hit(f"guess:{dev}", 25, 3600)
+            except ApiError:  # parol terib ko'ryapti
+                await deps.block_device(dev, "Parolni koʻp marta notoʻgʻri terdi")
+                raise await deps.device_blocked(dev) from None
         raise ApiError("body_invalid", "Raqam yoki parol notoʻgʻri.", status=400, field="password")
     if u["blocked"]:
         raise ApiError("blocked", f"Hisob toʻxtatilgan. {u['block_reason']}".strip())
+    if u["role"] != "admin":
+        await deps.check_device(q)
+    await clear(f"login:{ph}:{ip}")
+    await clear(f"login:{ph}")
     await deps.open_session(q, resp, u["id"])
     return {"ok": True}
 
@@ -194,6 +218,7 @@ async def reset(b: ResetIn, q: Request, resp: Response) -> dict:
     panel_only(q)
     ph = phone_of(b.phone)
     good_password(b.password)
+    await deps.check_device(q)
     await hit(f"reset:{deps.ip_of(q)}", 10, 3600)
     h = await hash_password(b.password)
     async with db.pool().acquire() as c, c.transaction():

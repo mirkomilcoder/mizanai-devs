@@ -1,14 +1,14 @@
 import { useSyncExternalStore } from "react";
 import type { Me, Mode } from "./types";
 
-type S = { auth: "wait" | "in" | "out"; me: Me | null; project: number | null; mode: Mode; theme: "dark" | "light"; mini: boolean; lang: string };
+type S = { auth: "wait" | "in" | "out"; me: Me | null; project: number | null; mode: Mode; theme: "dark" | "light"; mini: boolean; lang: string; wall: string };
 export const ls = {
   get(k: string) { try { return localStorage.getItem("dv." + k); } catch { return null; } },
   set(k: string, v: string) { try { localStorage.setItem("dv." + k, v); } catch { /* xususiy rejim */ } },
 };
 let s: S = {
   auth: ls.get("in") === "1" ? "wait" : "out", me: null, project: Number(ls.get("project")) || null, mode: "live",
-  theme: ls.get("theme") === "light" ? "light" : "dark", mini: ls.get("mini") === "1", lang: ls.get("lang") || "curl",
+  theme: ls.get("theme") === "light" ? "light" : "dark", mini: ls.get("mini") === "1", lang: ls.get("lang") || "curl", wall: "",
 };
 const subs = new Set<() => void>();
 export const getState = () => s;

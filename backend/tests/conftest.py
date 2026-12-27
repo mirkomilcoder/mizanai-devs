@@ -121,6 +121,7 @@ async def make(tg, verified=True, balance=10_000) -> User:
     me = (await u.c.get("/api/panel/me")).json()
     u.id, u.project = me["user"]["id"], me["projects"][0]["id"]
     u.c.headers["x-project"] = str(u.project)
+    assert (await u.c.put("/api/panel/project", json={"name": "Birinchi loyiha", "about": "Onlayn doʻkon, kirish kodi"})).status_code == 200
     a = await boss()
     if verified:
         assert (await a.post(f"/api/admin/users/{u.id}/verify", json={"ok": True})).status_code == 200

@@ -2,7 +2,7 @@
 
 import datetime as dt
 
-from fastapi import APIRouter, Header, Query
+from fastapi import APIRouter, Header, Query, Request
 from pydantic import BaseModel, Field
 
 from ..core import db
@@ -32,13 +32,14 @@ async def me(u: Me) -> dict:
              COALESCE((SELECT sum(n) FROM daily_usage WHERE user_id=u.id AND day>=date_trunc('month',$2::date)),0)::int AS used_month FROM users u WHERE id=$1""", u["user_id"], messages.today(), dt.datetime.now(messages.TZ).hour,
     )
     pr = await p.fetch(
-        """SELECT p.id, p.name, p.created_at, (SELECT count(*) FROM api_keys WHERE project_id=p.id AND revoked_at IS NULL) AS keys,
+        """SELECT p.id, p.name, p.about, p.link, p.created_at, (SELECT count(*) FROM api_keys WHERE project_id=p.id AND revoked_at IS NULL) AS keys,
              EXISTS(SELECT 1 FROM messages WHERE project_id=p.id) AS sent FROM projects p WHERE user_id=$1 ORDER BY id""", u["user_id"],
     )
     d = dict(x)
-    lim = settings.limits_of(cfg, d.pop("daily_limit"), d["verify"] == "ok")
+    own = d.pop("daily_limit")
+    lim = settings.limits_of(cfg, own, d["verify"] == "ok")
     return {"user": d, "projects": rows(pr), "limit": {"used": d.pop("used"), "max": lim["day"], "hour": lim["hour"], "used_hour": d.pop("used_hour"), "month": lim["month"], "used_month": d.pop("used_month")},
-            "price": cfg["price_telegram"], "require_verify": cfg["require_verify"], "full_limit": cfg["daily_limit"], "telegram_ready": gateway.ready(), "pay": payments.providers()}
+            "price": cfg["price_telegram"], "require_verify": cfg["require_verify"], "full_limit": cfg["daily_limit"], "own_limit": own is not None, "levels": [settings.limits_of(cfg, None, x) for x in (False, True)], "telegram_ready": gateway.ready(), "pay": payments.providers()}
 
 
 class MeIn(BaseModel):
@@ -102,18 +103,27 @@ async def verify(b: VerIn, u: Me) -> dict:
 # ---------------------------------------------------------------- loyihalar va kalitlar
 class NameIn(BaseModel):
     name: str = Field(min_length=2, max_length=50)
+    about: str = Field("", max_length=300)  # nima qiladi: jonli yuborishdan oldin shart
+    link: str = Field("", max_length=200)
+
+
+def about_of(b: NameIn) -> str:
+    v = b.about.strip()
+    if len(v) < 10:
+        raise ApiError("body_invalid", "Loyiha nima qilishini bir gapda yozing.", field="about")
+    return v
 
 
 @r.post("/projects")
 async def project_add(b: NameIn, u: Me) -> dict:
     if await db.pool().fetchval("SELECT count(*) FROM projects WHERE user_id=$1", u["user_id"]) >= 20:
         raise ApiError("forbidden", "Koʻpi bilan 20 ta loyiha ochiladi.")
-    return {"id": await db.pool().fetchval("INSERT INTO projects (user_id,name,webhook_secret) VALUES ($1,$2,$3) RETURNING id", u["user_id"], b.name.strip(), "whsec_" + rand(32))}
+    return {"id": await db.pool().fetchval("INSERT INTO projects (user_id,name,webhook_secret,about,link) VALUES ($1,$2,$3,$4,$5) RETURNING id", u["user_id"], b.name.strip(), "whsec_" + rand(32), about_of(b), b.link.strip())}
 
 
 @r.put("/project")
 async def project_put(b: NameIn, p: Project) -> dict:
-    await db.pool().execute("UPDATE projects SET name=$2 WHERE id=$1", p["id"], b.name.strip())
+    await db.pool().execute("UPDATE projects SET name=$2, about=$3, link=$4 WHERE id=$1", p["id"], b.name.strip(), about_of(b), b.link.strip())
     return {"ok": True}
 
 
@@ -156,9 +166,9 @@ def view(m) -> dict:
 
 
 @r.post("/messages")
-async def send(b: SendIn, u: Me, p: Project, mode: Mode, idempotency_key: str | None = Header(None, max_length=100)) -> dict:
+async def send(b: SendIn, q: Request, u: Me, p: Project, mode: Mode, idempotency_key: str | None = Header(None, max_length=100)) -> dict:
     await hit(f"panel:{u['user_id']}", 30, 60)
-    m, _ = await messages.accept(user_id=u["user_id"], project_id=p["id"], key_id=None, mode=mode, to=b.to, code=b.code, ttl=b.ttl, idem=idempotency_key)
+    m, _ = await messages.accept(user_id=u["user_id"], project_id=p["id"], key_id=None, mode=mode, to=b.to, code=b.code, ttl=b.ttl, idem=idempotency_key, ip=deps.ip_of(q))
     return view(m)
 
 

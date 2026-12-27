@@ -8,7 +8,7 @@ import datetime as dt
 import logging
 
 from ..core import db
-from . import gateway, hooks
+from . import gateway, hooks, trace
 from .messages import TEST_FAIL, advance, hooks_wake, report, wake
 
 log = logging.getLogger("worker")
@@ -127,6 +127,7 @@ async def step_clean() -> None:
     await payments.step_expire()
     await p.execute("DELETE FROM sessions WHERE expires_at<now()")
     await p.execute("DELETE FROM phone_codes WHERE expires_at<now()-interval '1 day'")
+    await p.execute("DELETE FROM access WHERE last_at<now()-interval '1 year'")
     await p.execute("DELETE FROM request_logs WHERE created_at<now()-interval '30 days'", timeout=60)
     await p.execute("DELETE FROM webhook_deliveries WHERE created_at<now()-interval '30 days'", timeout=60)
 
@@ -155,7 +156,7 @@ def start() -> None:
     _tasks.extend(
         asyncio.create_task(_loop(*a)) for a in (
             ("kodlar", step_messages, wake, 1.0), ("holat", step_stuck, None, 15.0),
-            ("webhook", step_hooks, hooks_wake, 5.0), ("tozalash", step_clean, None, 3600.0), ("zaxira", step_backup, None, 1800.0),
+            ("webhook", step_hooks, hooks_wake, 5.0), ("tozalash", step_clean, None, 3600.0), ("zaxira", step_backup, None, 1800.0), ("iz", trace.flush, None, 5.0),
         )
     )
 

@@ -7,11 +7,12 @@ from pydantic import BaseModel, Field
 from ..core import db
 from ..core.errors import ApiError
 from ..core.security import hash_password, rand
-from ..services import gateway, ledger, messages, payments, settings, sms, worker
+from ..services import gateway, ledger, messages, payments, settings, sms, trace, worker
 from . import deps
 from .deps import Admin
 from .panel import STATUS, P, rows, view
 
+TZ_OK = ["Asia/Tashkent", "Asia/Samarkand"]  # brauzer soati boshqa davlatniki boʻlsa, VPN belgisi
 r = APIRouter(prefix="/api/admin", tags=["admin"])
 
 
@@ -46,14 +47,16 @@ async def overview(a: Admin) -> dict:
 async def users(a: Admin, q: str = Query("", max_length=60), f: str = "", page: int = Query(1, ge=1, le=10000)) -> dict:
     w = """($1='' OR ($2<>'' AND phone LIKE '%'||$2||'%') OR (name||' '||surname) ILIKE '%'||$1||'%')
            AND ($3='' OR ($3='kutmoqda' AND verify='pending') OR ($3='tasdiqlangan' AND verify='ok') OR ($3='yangi' AND verify IN ('none','rejected'))
-             OR ($3='bloklangan' AND blocked) OR ($3='admin' AND role='admin'))"""
+             OR ($3='bloklangan' AND blocked) OR ($3='admin' AND role='admin') OR ($3='shubhali' AND role<>'admin' AND (
+               (u.device<>'' AND EXISTS(SELECT 1 FROM users x WHERE x.device=u.device AND x.id<>u.id))
+               OR EXISTS(SELECT 1 FROM access s WHERE s.user_id=u.id AND ((s.tz<>'' AND s.tz<>ALL($5::text[])) OR EXISTS(SELECT 1 FROM device_blocks b WHERE b.device=s.device))))))"""
     d = "".join(c for c in q if c.isdigit())
     s = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     x = await db.pool().fetch(
         f"""SELECT id,phone,name,surname,role,verify,blocked,balance,created_at,last_seen_at,count(*) OVER () AS total,
               (SELECT count(*) FROM messages m WHERE m.user_id=u.id AND m.mode='live' AND m.created_at>now()-interval '30 days') AS sent
             FROM users u WHERE {w} ORDER BY (verify='pending') DESC, id DESC LIMIT {P} OFFSET $4""",  # noqa: S608 (w o'zgarmas)
-        s, d, f, (page - 1) * P,
+        s, d, f, (page - 1) * P, TZ_OK,
     )
     total = x[0]["total"] if x else 0
     return {"items": [{k: v for k, v in dict(i).items() if k != "total"} for i in x], "total": total, "pages": max(1, -(-total // P))}
@@ -63,9 +66,8 @@ async def users(a: Admin, q: str = Query("", max_length=60), f: str = "", page: 
 async def user(uid: int, a: Admin) -> dict:
     c = db.pool()
     u = await c.fetchrow(
-        """SELECT id,phone,phone_verified,name,surname,age,purpose,role,verify,verify_note,verify_reason,verify_requested_at,verified_at,blocked,block_reason,balance,daily_limit,created_at,last_seen_at,
+        """SELECT id,phone,phone_verified,name,surname,age,purpose,role,verify,verify_note,verify_reason,verify_requested_at,verified_at,blocked,block_reason,balance,daily_limit,created_at,last_seen_at,device,terms_at,
              CASE WHEN signup_ip='' THEN 0 ELSE (SELECT count(*)-1 FROM users x WHERE x.signup_ip=u.signup_ip) END AS same_ip,
-             CASE WHEN device='' THEN 0 ELSE (SELECT count(*)-1 FROM users x WHERE x.device=u.device) END AS same_device,
              COALESCE((SELECT n FROM daily_usage WHERE user_id=u.id AND day=$2),0) AS used_today FROM users u WHERE id=$1""", uid, messages.today(),
     )
     if u is None:
@@ -74,8 +76,15 @@ async def user(uid: int, a: Admin) -> dict:
     lg = await c.fetch("SELECT l.id,l.kind,l.amount,l.balance_after,l.note,l.created_at,a.name AS admin FROM ledger l LEFT JOIN users a ON a.id=l.admin_id WHERE l.user_id=$1 ORDER BY l.id DESC LIMIT 20", uid)
     ms = await c.fetch("SELECT * FROM messages WHERE user_id=$1 ORDER BY created_at DESC LIMIT 10", uid)
     cfg = await settings.get()
-    pr = await c.fetch("SELECT p.id,p.name,p.webhook_url,(SELECT count(*) FROM api_keys WHERE project_id=p.id AND revoked_at IS NULL) AS keys FROM projects p WHERE user_id=$1 ORDER BY id", uid)
-    return {"user": dict(u), "stats": dict(s), "ledger": rows(lg), "messages": [view(m) for m in ms], "projects": rows(pr), "default_limit": cfg["daily_limit"], "limits": settings.limits_of(cfg, u["daily_limit"], u["verify"] == "ok")}
+    pr = await c.fetch("SELECT p.id,p.name,p.about,p.link,p.webhook_url,(SELECT count(*) FROM api_keys WHERE project_id=p.id AND revoked_at IS NULL) AS keys FROM projects p WHERE user_id=$1 ORDER BY id", uid)
+    ac = await c.fetch(
+        """SELECT kind,ip,device,country,agent,tz,hits,first_at,last_at, tz<>'' AND tz<>ALL($2::text[]) AS odd_tz,
+             EXISTS(SELECT 1 FROM device_blocks b WHERE b.device=a.device) AS blocked FROM access a WHERE user_id=$1 ORDER BY last_at DESC LIMIT 30""", uid, TZ_OK)
+    kin = await c.fetch(
+        """SELECT DISTINCT x.id,x.name,x.surname,x.phone,x.verify,x.blocked FROM users x LEFT JOIN access s ON s.user_id=x.id
+           WHERE x.id<>$1 AND ((x.device<>'' AND x.device=$2) OR (s.device<>'' AND s.device IN (SELECT device FROM access WHERE user_id=$1))) ORDER BY x.id LIMIT 20""", uid, u["device"])
+    u = {k: v for k, v in dict(u).items() if k != "device"}
+    return {"access": rows(ac), "kin": rows(kin), "user": u, "stats": dict(s), "ledger": rows(lg), "messages": [view(m) for m in ms], "projects": rows(pr), "default_limit": cfg["daily_limit"], "limits": settings.limits_of(cfg, u["daily_limit"], u["verify"] == "ok")}
 
 
 class MoneyIn(BaseModel):
@@ -134,13 +143,39 @@ class BlockIn(BaseModel):
 async def block(uid: int, b: BlockIn, a: Admin, q: Request) -> dict:
     if uid == a["user_id"]:
         raise ApiError("forbidden", "Oʻzingizni bloklay olmaysiz.")
+    await trace.flush()
     async with db.pool().acquire() as c, c.transaction():
         if not await c.fetchval("UPDATE users SET blocked=$2, block_reason=$3 WHERE id=$1 RETURNING true", uid, b.blocked, b.reason.strip() if b.blocked else ""):
             raise ApiError("not_found")
         if b.blocked:
             await c.execute("DELETE FROM sessions WHERE user_id=$1", uid)
+            await c.execute(  # qurilmasi ham: boshqa raqamdan qayta hisob ochmasin. Admin qurilmasiga tegilmaydi
+                """INSERT INTO device_blocks (device,reason,user_id) SELECT DISTINCT device,$2,$1::bigint FROM (SELECT device FROM access WHERE user_id=$1 UNION SELECT device FROM users WHERE id=$1) d
+                   WHERE device<>'' AND NOT EXISTS (SELECT 1 FROM access s JOIN users x ON x.id=s.user_id WHERE s.device=d.device AND x.role='admin') ON CONFLICT DO NOTHING""", uid, b.reason.strip())
+        else:
+            await c.execute("DELETE FROM device_blocks WHERE user_id=$1 OR device IN (SELECT device FROM access WHERE user_id=$1 UNION SELECT device FROM users WHERE id=$1)", uid)
         await note(c, a, q, "block" if b.blocked else "unblock", uid, reason=b.reason.strip())
-    deps.forget(uid)
+    deps.forget()
+    return {"ok": True}
+
+
+class DevIn(BaseModel):
+    device: str = Field(pattern="^[0-9a-zA-Z]{8,32}$")  # to'liq belgi yoki egasi aytgan 8 xonali kod
+
+
+@r.get("/devices")
+async def devices(a: Admin) -> list[dict]:
+    return rows(await db.pool().fetch(
+        """SELECT b.device,b.reason,b.auto,b.created_at,b.user_id,u.name||' '||u.surname AS "user",u.phone FROM device_blocks b LEFT JOIN users u ON u.id=b.user_id ORDER BY b.created_at DESC LIMIT 200"""))
+
+
+@r.post("/devices/open")
+async def device_open(b: DevIn, a: Admin, q: Request) -> dict:
+    async with db.pool().acquire() as c, c.transaction():
+        if not await c.fetch("DELETE FROM device_blocks WHERE left(device,length($1))=$1 RETURNING 1", b.device.lower()):
+            raise ApiError("not_found", "Bunday bloklangan qurilma yoʻq.")
+        await note(c, a, q, "device_open", None, device=b.device[:8].upper())
+    deps.forget()
     return {"ok": True}
 
 
@@ -233,7 +268,9 @@ async def reply(tid: int, b: ReplyIn, a: Admin, q: Request) -> dict:
 
 class SetIn(BaseModel):
     price_telegram: int = Field(ge=0, le=100_000)
-    basic_daily: int = Field(ge=0, le=1000)
+    basic_hourly: int = Field(ge=0, le=1_000_000)
+    basic_daily: int = Field(ge=0, le=1_000_000)
+    basic_monthly: int = Field(ge=0, le=30_000_000)
     hourly_limit: int = Field(ge=0, le=1_000_000)
     daily_limit: int = Field(ge=0, le=1_000_000)
     monthly_limit: int = Field(ge=0, le=30_000_000)
@@ -241,6 +278,8 @@ class SetIn(BaseModel):
     require_verify: bool
     signup_open: bool
     only_uz: bool
+    no_vpn: bool
+    support_contact: str = Field("", max_length=80)
 
 
 @r.get("/settings")
@@ -250,8 +289,9 @@ async def sget(a: Admin) -> dict:
 
 @r.put("/settings")
 async def sput(b: SetIn, a: Admin, q: Request) -> dict:
-    if not b.hourly_limit <= b.daily_limit <= b.monthly_limit:
-        raise ApiError("body_invalid", "Soatlik limit kunlikdan, kunlik oylikdan katta boʻlmasin.", field="daily_limit")
+    for f, h, d, m in (("basic_daily", b.basic_hourly, b.basic_daily, b.basic_monthly), ("daily_limit", b.hourly_limit, b.daily_limit, b.monthly_limit)):
+        if not h <= d <= m:
+            raise ApiError("body_invalid", "Soatlik limit kunlikdan, kunlik oylikdan katta boʻlmasin.", field=f)
     old, new = await settings.get(), b.model_dump()
     async with db.pool().acquire() as c, c.transaction():
         await settings.put(c, new)

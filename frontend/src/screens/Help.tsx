@@ -18,10 +18,11 @@ export default function Help() {
     ["Balansni qanday toʻldiraman?", <><a className="link" {...link("/balans")}>Balans</a> sahifasida summani tanlab, soʻrov yuborasiz. Toʻlov tasdiqlangach, pul tushadi. Click, Payme va Alif tez orada qoʻshiladi.</>, "click payme alif pul"],
     ["Jonli kalit nega ishlamayapti?", <>Hisob tasdiqlangan va balansda pul boʻlishi kerak. Holatni <a className="link" {...link("/profil?b=tasdiq")}>Profilda</a> koʻring. Aniq sabab har doim javobning error maydonida keladi.</>, "not_verified balance_low tasdiqlash"],
     ["Kalitimni yoʻqotdim, nima qilaman?", <>Kalitni qayta koʻrsatib boʻlmaydi. <a className="link" {...link("/kalitlar")}>API kalitlar</a> sahifasida yangisini yarating, serverga qoʻying, keyin eskisini oʻchiring.</>, "api key"],
-    ["Kuniga nechta kod yubora olaman?", `Tasdiqlanmagan hisob kuniga ${me.require_verify ? 0 : 10} tagacha, tasdiqlangan hisob ${me.full_limit} tagacha. Aniq limitingiz Profilda koʻrinadi.`, "limit soatlik oylik tasdiqlash"],
+    ["Kuniga nechta kod yubora olaman?", `Oddiy hisob kuniga ${me.levels[0].day} ta, tasdiqlangan hisob ${me.levels[1].day} ta. Oddiy hisobga telefon raqami kifoya. Hammasi Profilda, Limit boʻlimida.`, "limit soatlik oylik tasdiqlash"],
+    ["Qurilmam xavfli deb topildi, nima qilaman?", "Shu qurilmadan qoidabuzarlik koʻrilgan yoki juda koʻp hisob ochilgan. Adminga yozing va ekrandagi qurilma kodini ayting, tekshirib ochib beradi.", "bloklangan qurilma device"],
     ["Kunlik limit nima uchun?", "Kalitingiz oʻgʻirlansa, balansingiz bir kechada tugab qolmasin. Koʻproq kerak boʻlsa, pastdagi shakldan “Limitni oshirish” ni tanlab yozing.", "limit oshirish"],
     ["Bitta odamga ketma-ket necha marta kod yuborsa boʻladi?", "Bir daqiqada 2 ta, bir soatda 10 ta. Bu odamni bezovta qilishdan va firibgarlikdan saqlaydi.", "recipient_limit qayta"],
-    ["Chet eldan kirsa boʻladimi?", "Yoʻq, sayt va panel faqat Oʻzbekistondan ochiladi, VPN ni oʻchirib kiring. Serveringiz chet elda tursa ham API ishlayveradi.", "vpn davlat bloklangan"],
+    ["Chet eldan kirsa boʻladimi?", "Yoʻq, sayt va panel faqat Oʻzbekistondan ochiladi, VPN bilan ham ochilmaydi. Serveringiz chet elda tursa ham API ishlayveradi.", "vpn davlat bloklangan"],
     ["Chet el raqamiga yuborsa boʻladimi?", "Ha. Telegram kodi istalgan davlat raqamiga ketadi, faqat raqamni + va davlat kodi bilan yozing, masalan +7 999 123 45 67. Narxi bir xil.", "chet el davlat xalqaro rossiya qozogʻiston"],
     ["Test rejimi nima?", "Hammasi jonlidek ishlaydi, lekin kod haqiqatda ketmaydi va pul yechilmaydi. +998 90 000 00 01 raqami doim xato qaytaradi, xatoni sinash uchun.", "sinov"],
   ];

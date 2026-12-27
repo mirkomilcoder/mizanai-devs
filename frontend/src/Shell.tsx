@@ -1,20 +1,20 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { LOGO } from "./brand";
 import { ROUTES } from "./App";
-import { post, useGet, warm } from "./lib/api";
+import { useGet, warm } from "./lib/api";
 import { initials, som } from "./lib/format";
-import { refreshMe } from "./lib/me";
 import { go, link } from "./lib/router";
 import { getState, setState, useMe, useStore } from "./lib/store";
 import type { HomeT, Me, Mode, Ticket } from "./lib/types";
 import { Palette } from "./Palette";
-import { B, CloseBtn, Dialog, Drawer, Empty, Field, Ic, Money, phoneW } from "./ui/kit";
+import { Drawer, Empty, Ic, Money, phoneW } from "./ui/kit";
+import { ProjectDialog } from "./ui/project";
 import { anyOpen, menu, toast, type Item } from "./ui/layers";
 
 export const TG = [["/telegram", "Yuborish"], ["/telegram/tarix", "Tarix"], ["/telegram/statistika", "Statistika"]] as const;
 export const DEV = [["/kalitlar", "API kalitlar", "key"], ["/webhook", "Webhook", "webhook"], ["/loglar", "Loglar", "logs"], ["/hujjatlar", "Hujjatlar", "docs"]] as const;
 export const SOON = [["sms", "SMS", "sms"], ["whatsapp", "WhatsApp", "whatsapp"], ["email", "Email", "email"], ["tolovlar", "Toʻlovlar", "kassa"]] as const;
-export const ADM = [["/admin", "Umumiy", "home"], ["/admin/foydalanuvchilar", "Foydalanuvchilar", "users"], ["/admin/xabarlar", "Xabarlar", "telegram"], ["/admin/tolovlar", "Toʻlovlar", "card"], ["/admin/murojaatlar", "Murojaatlar", "help"], ["/admin/sozlamalar", "Sozlamalar", "settings"], ["/admin/jurnal", "Jurnal", "history"]] as const;
+export const ADM = [["/admin", "Umumiy", "home"], ["/admin/foydalanuvchilar", "Foydalanuvchilar", "users"], ["/admin/xabarlar", "Xabarlar", "telegram"], ["/admin/tolovlar", "Toʻlovlar", "card"], ["/admin/murojaatlar", "Murojaatlar", "help"], ["/admin/xavfsizlik", "Xavfsizlik", "shield"], ["/admin/sozlamalar", "Sozlamalar", "settings"], ["/admin/jurnal", "Jurnal", "history"]] as const;
 const TABS = [["/", "Bosh sahifa", "home"], ["/xizmatlar", "Xizmatlar", "grid"], ["/balans", "Balans", "wallet"], ["/profil", "Profil", "user"]] as const;
 const ATABS = [["/admin", "Umumiy", "home"], ["/admin/foydalanuvchilar", "Odamlar", "users"], ["/admin/murojaatlar", "Murojaat", "help"], ["/admin/xabarlar", "Xabarlar", "telegram"]] as const;
 const DATA: Record<string, string> = { "/": "/panel/home", "/telegram/tarix": "/panel/messages?status=&q=", "/telegram/statistika": "/panel/stats?days=7", "/kalitlar": "/panel/keys", "/webhook": "/panel/webhook", "/loglar": "/panel/logs?status=", "/balans": "/panel/ledger?kind=" };
@@ -36,16 +36,6 @@ export function useNeeds(): Need[] {
   if (me.limit.max > 0 && me.limit.used >= me.limit.max * 0.8) out.push({ id: `l${me.limit.used >= me.limit.max}`, k: "wait", t: me.limit.used >= me.limit.max ? "Kunlik limit tugadi" : "Kunlik limit tugayapti", d: `${me.limit.used} / ${me.limit.max}. Ertaga 00:00 da yangilanadi.`, to: "/profil?b=limit" });
   for (const x of (t ?? []).filter((x) => x.replied_at && Date.now() - +new Date(x.replied_at) < 7 * 864e5).slice(0, 2)) out.push({ id: `t${x.id}`, k: "ok", t: `Javob keldi: ${x.topic}`, d: x.reply.slice(0, 80), to: "/yordam" });
   return out;
-}
-
-function NewProject({ onClose }: { onClose: () => void }) {
-  const [n, setN] = useState(""), [e, setE] = useState(""), [busy, setBusy] = useState(false);
-  return <Dialog label="Yangi loyiha" onClose={onClose} focus="input"><h2>Yangi loyiha</h2><p>Har loyihaning oʻz kalitlari, tarixi va webhook manzili boʻladi. Balans va limit umumiy.</p>
-    <form className="stack np-form" noValidate onSubmit={async (ev) => {
-      ev.preventDefault(); if (busy) return; if (n.trim().length < 2) return setE("Loyiha nomini yozing.");
-      setBusy(true);
-      try { const r = await post<{ id: number }>("/panel/projects", { name: n.trim() }); await refreshMe(); setState({ project: r.id }); onClose(); go("/"); toast(`“${n.trim()}” loyihasi yaratildi`); } catch (x) { setE((x as Error).message); setBusy(false); }
-    }}><Field label="Loyiha nomi" value={n} maxLength={50} placeholder="Masalan, Doʻkon boti" err={e} onChange={(x) => { setN(x.target.value); setE(""); }} /><div className="dialog-f"><CloseBtn>Bekor qilish</CloseBtn><B k="btn-gold" type="submit" busy={busy}>Loyihani yaratish</B></div></form></Dialog>;
 }
 
 function Bell({ needs, onClose }: { needs: Need[]; onClose: () => void }) {
@@ -121,6 +111,6 @@ export function Shell({ path, children }: { path: string; children: ReactNode })
       <nav className="tabbar" aria-label="Asosiy menyu">{(admin ? ATABS : TABS).map(([to, n, ic]) => <a key={to} className="tb" {...link(to)} aria-current={tab === to ? "page" : undefined}><Ic n={ic} />{n}</a>)}</nav>
     </div>
     {tip && <div className="side-tip" style={{ left: tip.x, top: tip.y }}>{tip.t}</div>}
-    {np && <NewProject onClose={() => setNp(false)} />}{bell && <Bell needs={needs} onClose={() => setBell(false)} />}{cmd && <Palette onClose={() => setCmd(false)} newProject={() => setNp(true)} />}
+    {np && <ProjectDialog onClose={() => setNp(false)} />}{bell && <Bell needs={needs} onClose={() => setBell(false)} />}{cmd && <Palette onClose={() => setCmd(false)} newProject={() => setNp(true)} />}
   </>;
 }
