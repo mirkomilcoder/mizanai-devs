@@ -16,7 +16,7 @@ cd frontend && npm ci && npm run dev
 
 ## API
 ```
-curl -X POST https://dev.mizanai.uz/api/v1/telegram/send \
+curl -X POST https://devs.mizanai.uz/api/v1/telegram/send \
   -H "Authorization: Bearer $MIZAN_KEY" -H "Content-Type: application/json" \
   -d '{"to":"+998901234567","code":"482913"}'
 ```

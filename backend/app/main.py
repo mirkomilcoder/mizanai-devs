@@ -31,12 +31,25 @@ async def bootstrap() -> None:
     if not ph:
         return
     p = db.pool()
-    if await p.fetchval("UPDATE users SET role='admin', verify='ok', blocked=false WHERE phone=$1 RETURNING id", ph):
+    old, pw = await p.fetchrow("SELECT id, phone_verified OR role='admin' AS own FROM users WHERE phone=$1", ph), config().admin_password
+    if old and not old["own"]:
+        # Raqam kodsiz ochilgan: begona odam bo'lishi mumkin. Faqat serverdagi parol bilan egasiga qaytariladi
+        if len(pw) < 8:
+            return log.warning("ADMIN_PHONE raqami tasdiqlanmagan hisobda: ADMIN_PASSWORD kiriting")
+        async with p.acquire() as c, c.transaction():
+            await c.execute("UPDATE users SET password_hash=$2, phone_verified=true WHERE id=$1", old["id"], await hash_password(pw))
+            await c.execute("DELETE FROM sessions WHERE user_id=$1", old["id"])
+            await c.execute("UPDATE api_keys SET revoked_at=now() WHERE revoked_at IS NULL AND project_id IN (SELECT id FROM projects WHERE user_id=$1)", old["id"])
+        deps.forget(old["id"])
+    if old:
+        await p.execute("UPDATE users SET role='admin', verify='ok', blocked=false WHERE id=$1", old["id"])
         return
-    if len(config().admin_password) >= 8:
+    if len(pw) < 8:
+        log.warning("Admin yaratilmadi: ADMIN_PASSWORD yoʻq yoki 8 belgidan qisqa")
+    else:
         uid = await p.fetchval(
             """INSERT INTO users (phone,phone_verified,password_hash,name,surname,role,verify,verified_at,purpose) VALUES ($1,true,$2,'MIZAN','Admin','admin','ok',now(),'Boshqaruv')
-               ON CONFLICT (phone) DO NOTHING RETURNING id""", ph, await hash_password(config().admin_password),
+               ON CONFLICT (phone) DO NOTHING RETURNING id""", ph, await hash_password(pw),
         )
         if uid:
             await p.execute("INSERT INTO projects (user_id,name,webhook_secret) VALUES ($1,'MIZAN AI',$2)", uid, "whsec_" + rand(32))
@@ -180,7 +193,7 @@ async def health() -> Response:
     return JSONResponse({"ok": True})
 
 
-@app.get("/{path:path}", include_in_schema=False)
+@app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
 async def site(path: str, q: Request) -> Response:
     if path.startswith(("api/", "hooks/")):
         raise ApiError("not_found", "Bunday manzil yoʻq.")

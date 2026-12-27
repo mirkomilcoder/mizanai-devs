@@ -10,7 +10,7 @@ class Config(BaseSettings):
 
     database_url: str
     redis_url: str = ""  # bo'sh bo'lsa hisoblagichlar shu jarayon xotirasida (bitta nusxa uchun yetarli)
-    public_url: str = "https://dev.mizanai.uz"
+    public_url: str = "https://devs.mizanai.uz"
     telegram_gateway_token: str = ""
     telegram_gateway_url: str = "https://gatewayapi.telegram.org"
     # DevSMS: faqat bizning hisoblarni tasdiqlash uchun (hisob ochish, parolni tiklash)

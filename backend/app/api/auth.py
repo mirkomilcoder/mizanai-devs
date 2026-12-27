@@ -9,6 +9,7 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field
 
 from ..core import db
+from ..core.config import config
 from ..core.errors import ApiError
 from ..core.limits import hit
 from ..core.security import check_password, hash_password, new_code, new_id, norm_phone, rand, same, sha
@@ -35,6 +36,11 @@ def codes_on() -> bool:
     return sms.ready() or gateway.ready()
 
 
+async def signup_open() -> bool:
+    """Jonli serverda raqamni kod bilan tasdiqlab bo'lmasa, hisob ochish yopiq turadi."""
+    return (await settings.get())["signup_open"] and (codes_on() or config().dev)
+
+
 def panel_only(q: Request) -> None:
     if q.headers.get("x-panel") != "1":
         raise ApiError("forbidden")
@@ -42,8 +48,7 @@ def panel_only(q: Request) -> None:
 
 @r.get("/config")
 async def cfg() -> dict:
-    s = await settings.get()
-    return {"codes": codes_on(), "via": "sms" if sms.ready() else "telegram", "signup_open": s["signup_open"]}
+    return {"codes": codes_on(), "via": "sms" if sms.ready() else "telegram", "signup_open": await signup_open()}
 
 
 class CodeIn(BaseModel):
@@ -60,7 +65,7 @@ async def send_code(b: CodeIn, q: Request) -> dict:
     await hit(f"code:ip:{deps.ip_of(q)}", 15, 3600)
     exists = await db.pool().fetchval("SELECT 1 FROM users WHERE phone=$1", ph)
     if b.purpose == "signup":
-        if not (await settings.get())["signup_open"]:
+        if not await signup_open():
             raise ApiError("forbidden", "Hozircha yangi hisob ochish yopiq.")
         if exists:
             raise ApiError("conflict", "Bu raqamda hisob bor. “Kirish” ni tanlang.", field="phone")
@@ -135,7 +140,7 @@ async def signup(b: SignupIn, q: Request, resp: Response) -> dict:
         raise ApiError("body_invalid", "Ismingizni yozing.", field="name")
     if len(surname) < 2:
         raise ApiError("body_invalid", "Familiyangizni yozing.", field="surname")
-    if not (await settings.get())["signup_open"]:
+    if not await signup_open():
         raise ApiError("forbidden", "Hozircha yangi hisob ochish yopiq.")
     await hit(f"signup:{deps.ip_of(q)}", 10, 3600)
     h = await hash_password(b.password)

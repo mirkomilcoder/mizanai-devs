@@ -11,6 +11,7 @@ from app.api import deps
 from app.core import db, limits
 from app.core.config import config
 from app.core.security import norm_phone
+from app.main import bootstrap
 from app.services import backup, hooks, reqlog, worker
 
 from .conftest import bal, boss, client, make, until
@@ -287,3 +288,29 @@ async def test_backup(monkeypatch, tmp_path):
     f = await backup.run()
     assert f and f.read_bytes()[:5] == b"PGDMP" and f.stat().st_mode & 0o77 == 0
     assert len(list(tmp_path.glob("devs-*.dump"))) == 14 and f.exists()
+
+
+async def test_production_needs_codes(monkeypatch):
+    monkeypatch.setattr(config(), "telegram_gateway_token", "")
+    monkeypatch.setattr(config(), "environment", "production")
+    c, b = client(), {"phone": "+998977005566", "password": "parol1234", "name": "Ali", "surname": "Valiyev", "age": 25, "purpose": "Sinov"}
+    assert (await c.get("/api/auth/config")).json()["signup_open"] is False
+    assert (await c.post("/api/auth/signup", json=b)).status_code == 403
+
+
+async def test_admin_phone_not_hijacked(monkeypatch):
+    """Admin raqamini begona odam oldinroq kodsiz ochib qo'ysa, admin huquqi unga o'tmaydi."""
+    monkeypatch.setattr(config(), "telegram_gateway_token", "")
+    c, ph = client(), "+998977005577"
+    b = {"phone": ph, "password": "begona1234", "name": "Ali", "surname": "Valiyev", "age": 25, "purpose": "Sinov"}
+    assert (await c.post("/api/auth/signup", json=b)).status_code == 200
+    monkeypatch.setattr(config(), "admin_phone", ph)
+    monkeypatch.setattr(config(), "admin_password", "")
+    await bootstrap()
+    assert (await c.get("/api/admin/overview")).status_code == 403
+    monkeypatch.setattr(config(), "admin_password", "egasi-parol-1")
+    await bootstrap()
+    assert (await c.get("/api/panel/me")).status_code == 401
+    assert (await c.post("/api/auth/login", json={"phone": ph, "password": "begona1234"})).status_code == 401
+    assert (await c.post("/api/auth/login", json={"phone": ph, "password": "egasi-parol-1"})).status_code == 200
+    assert (await c.get("/api/admin/overview")).status_code == 200

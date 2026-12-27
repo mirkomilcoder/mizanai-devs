@@ -1,6 +1,6 @@
 # MIZAN AI Devs
 
-Tasdiqlash kodi yuborish xizmati: dev.mizanai.uz. MIZAN (restoran tizimi) dan alohida repo va alohida hosting; MIZAN birinchi mijoz.
+Tasdiqlash kodi yuborish xizmati: devs.mizanai.uz. MIZAN (restoran tizimi) dan alohida repo va alohida hosting; MIZAN birinchi mijoz.
 
 ## Mahsulot qarorlari (egasi aytgan, oʻzgartirishdan oldin soʻra)
 - Hozir mijozlar uchun faqat **Telegram** kodi ishlaydi. SMS, WhatsApp, Email, toʻlovlar "Tez orada".
