@@ -150,12 +150,12 @@ STATUS = {"yetdi": ("delivered", "read"), "kutilmoqda": ("queued", "sending", "s
 
 
 @r.get("/messages")
-async def message_list(p: Project, mode: Mode, status: str = "", q: str = Query("", max_length=40), before: dt.datetime | None = None) -> dict:
+async def message_list(p: Project, mode: Mode, status: str = "", q: str = Query("", max_length=40), before: str = Query("", max_length=40)) -> dict:
     d = "".join(c for c in q if c.isdigit())
     x = await db.pool().fetch(
         """SELECT * FROM messages WHERE project_id=$1 AND mode=$2 AND ($3::text[] IS NULL OR status=ANY($3))
-             AND ($4='' OR id=$4 OR ($5<>'' AND phone LIKE '%'||$5||'%')) AND ($6::timestamptz IS NULL OR created_at<$6)
-           ORDER BY created_at DESC LIMIT $7""", p["id"], mode, list(STATUS[status]) if status in STATUS else None, q.strip(), d, before, P + 1,
+             AND ($4='' OR id=$4 OR ($5<>'' AND phone LIKE '%'||$5||'%')) AND ($6='' OR (created_at,id)<(SELECT created_at,id FROM messages WHERE id=$6 AND project_id=$1))
+           ORDER BY created_at DESC, id DESC LIMIT $7""", p["id"], mode, list(STATUS[status]) if status in STATUS else None, q.strip(), d, before, P + 1,
     )
     return {"items": [view(m) for m in x[:P]], "more": len(x) > P}
 
@@ -257,7 +257,7 @@ async def ledger(u: Me, kind: str = "", before: int | None = None) -> dict:
     c = db.pool()
     kinds = {"kirim": ["topup", "admin", "refund"], "sarf": ["message"]}.get(kind)
     x = await c.fetch(
-        """SELECT id,kind,amount,balance_after,message_id,note,created_at FROM ledger WHERE user_id=$1 AND ($2::text[] IS NULL OR kind=ANY($2))
+        """SELECT id,kind,amount,balance_after,message_id,CASE WHEN kind='admin' AND note<>'Tanishuv sovgʻasi' THEN '' ELSE note END AS note,created_at FROM ledger WHERE user_id=$1 AND ($2::text[] IS NULL OR kind=ANY($2))
              AND ($3::bigint IS NULL OR id<$3) ORDER BY id DESC LIMIT $4""", u["user_id"], kinds, before, P + 1,
     )
     s = await c.fetchrow(

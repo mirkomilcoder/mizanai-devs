@@ -115,6 +115,7 @@ async def advance(mid: str, status: str, *, error: str = "", at: dt.datetime | N
             return False
         if status == "failed" and m["status"] in ("delivered", "read"):
             return False
+        at = max(at, m["created_at"])  # Telegram soati bizdan orqada bo'lsa ham vaqt manfiy chiqmaydi
         final = status in ("delivered", "read", "failed")
         m = await c.fetchrow(
             """UPDATE messages SET status=$2::text, error=$3, sent_at=COALESCE(sent_at, CASE WHEN $2::text IN ('sent','delivered','read') THEN $4::timestamptz END),

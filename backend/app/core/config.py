@@ -13,6 +13,9 @@ class Config(BaseSettings):
     public_url: str = "https://dev.mizanai.uz"
     telegram_gateway_token: str = ""
     telegram_gateway_url: str = "https://gatewayapi.telegram.org"
+    # DevSMS: faqat bizning hisoblarni tasdiqlash uchun (hisob ochish, parolni tiklash)
+    devsms_token: str = ""
+    devsms_url: str = "https://devsms.uz/api"
     # Birinchi admin: ishga tushganda yaratiladi yoki shu raqamga admin huquqi beriladi
     admin_phone: str = ""
     admin_password: str = ""

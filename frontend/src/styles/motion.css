@@ -1,0 +1,70 @@
+/* DV_MOTION uslublari. ui.css dan keyin yuklanadi. Doimiy holatni oʻzgartirmaydi: faqat harakat paytidagi vaqtinchalik qatlamlar. */
+
+/* mayda ikonda chiziq oʻsha koʻrinadigan qalinlikda qoladi (optik tuzatish) */
+/* provayder va operator plitkasi: eng uzun nom (Uzmobile) ham chetga tegmaydi */
+.prov:not(.prov-lg){width:4.5rem}
+.ic-sm{stroke-width:1.7}.ic-lg{stroke-width:1.35}
+
+/* ================= Kirish sahnasi: DV_MOTION.intro(el) =================
+   el = sahnaning oʻzi (position va oʻlchamini ekran beradi). Matn va tugmalar ufqdan pastda, .dvi dan keyin turadi.
+   --in-w: belgi kengligi, --in-y: ufq tepasi (sahna balandligidan), --in-gap: belgi osti bilan ufq orasi */
+.dvi{--in-w:min(31rem,74vw);--in-y:52%;--in-gap:1.5rem;--in-ry:9rem;--in-hot:236,178,124;--in-edge:rgba(255,226,190,.9);position:absolute;inset:0;overflow:hidden;pointer-events:none;contain:strict;background:var(--c-bg)}
+:root[data-theme=light] .dvi{--in-hot:158,112,54;--in-edge:rgba(146,116,68,.85)}
+@media (max-width:47.99rem){.dvi{--in-y:42%;--in-gap:1rem}}
+.dvi>*{position:absolute}
+/* uzoqdagi sayyora cheti */
+.dvi-limb{left:0;top:0;width:100%;height:100%}
+.dvi-limb circle{fill:none;stroke-width:1.25}
+.dvi-l0{stop-color:var(--c-ti);stop-opacity:0}.dvi-l1{stop-color:var(--c-ti);stop-opacity:.4}
+/* ufq yuzasi */
+.dvi-ground{left:-22%;right:-22%;top:var(--in-y);bottom:-1px;overflow:hidden;border-radius:50% 50% 0 0/var(--in-ry) var(--in-ry) 0 0;background:linear-gradient(var(--c-plane-top),var(--c-plane) 16rem);box-shadow:inset 0 1px 0 var(--c-line-strong)}
+/* issiq aks: lentaning ikki tovoni va oʻrtasi ostida tik nur */
+.dvi-warm{position:absolute;left:50%;top:0;width:var(--in-w);height:12rem;margin-left:calc(var(--in-w)/-2)}
+.dvi-warm i{position:absolute;top:0;height:100%;transform:translateX(-50%);opacity:.9;background:radial-gradient(50% 100% at 50% 0,rgba(var(--in-hot),.3),rgba(var(--in-hot),.17) 26%,rgba(var(--in-hot),.075) 52%,rgba(var(--in-hot),.02) 78%,transparent)}
+.dvi-warm i:nth-child(1){left:12%;width:42%}.dvi-warm i:nth-child(2){left:52%;width:22%;height:62%}.dvi-warm i:nth-child(3){left:95%;width:36%;height:116%}
+/* ufq chetidagi yongan yoy */
+.dvi-edge{left:50%;top:var(--in-y);width:calc(var(--in-w)*1.9);height:2rem;margin-left:calc(var(--in-w)*-.95);overflow:visible}
+.dvi-edge path{fill:url(#dvi-e)}
+.dvi-e0{stop-color:var(--in-edge);stop-opacity:0}.dvi-e1{stop-color:var(--in-edge)}
+/* lenta: belgi tuvalning 80% ini egallaydi, qolgani ochilish toʻlqiniga joy */
+.dvi-mark{left:50%;top:var(--in-y);width:calc(var(--in-w)/.8);aspect-ratio:2.32;display:grid;place-items:center;transform:translate(-50%,calc(-100% + var(--in-w)*.083 - var(--in-gap)))}
+.dvi-mark canvas{position:absolute;inset:0;width:100%;height:100%}
+.dvi-mark>svg{width:80%;height:auto;overflow:visible}
+:root[data-theme=light] .dvi-mark>svg{filter:brightness(.66) contrast(1.1)}
+
+/* ================= SMS ketishi ================= */
+.dvf{position:fixed;inset:0;z-index:calc(var(--z-toast) + 1);pointer-events:none;overflow:hidden;contain:strict}
+.dvf-msg{position:absolute;left:0;top:0;margin:0!important;max-width:none!important;background:none!important;box-shadow:none!important;border-color:transparent!important;transform-origin:0 0;will-change:transform,opacity}
+.dvf-msg>i{position:absolute;inset:0;z-index:-1;border-radius:inherit;box-shadow:var(--sh-pop)}
+.dvf-msg>i::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px var(--c-accent-line);opacity:.55}
+.dvf-win,.dvf-win>div{position:absolute;left:0;top:0;width:100%;height:100%;will-change:transform}
+.dvf-win{overflow:hidden}
+.dvf-win.is-x{-webkit-mask:linear-gradient(90deg,transparent,#000 45%,#000 96%,transparent);mask:linear-gradient(90deg,transparent,#000 45%,#000 96%,transparent)}
+.dvf-win.is-y{-webkit-mask:linear-gradient(0deg,transparent,#000 45%,#000 96%,transparent);mask:linear-gradient(0deg,transparent,#000 45%,#000 96%,transparent)}
+.dvf svg{position:absolute;left:0;top:0;overflow:visible}
+.dvf-r0{stop-color:var(--c-accent-line)}.dvf-r1{stop-color:var(--in-rib,#FFE9CF)}.dvf-r2{stop-color:var(--c-ti)}
+:root[data-theme=light] .dvf{--in-rib:#C2A672}:root[data-theme=light] .dvf-r0{stop-color:#A38858}
+.dvf-lit{position:absolute;box-shadow:inset 0 0 0 1.5px var(--c-accent-line);opacity:0}
+
+/* ================= Balans raqami ================= */
+.odo{position:relative;display:inline-block;white-space:pre;font-variant-numeric:tabular-nums}
+.odo.is-roll{padding:0 .12em;margin:0 -.12em;-webkit-mask:linear-gradient(transparent 3%,#000 17%,#000 83%,transparent 97%);mask:linear-gradient(transparent 3%,#000 17%,#000 83%,transparent 97%)}
+.odo-u{display:inline-block}
+.odo-c{position:relative;display:inline-block}
+.odo-c>s{visibility:hidden;text-decoration:none}
+.odo-c>i{position:absolute;left:0;top:0;font-style:normal;will-change:transform}
+.odo-c>i>b{display:block;font-weight:inherit}
+.odo-l{position:absolute;inset:0;overflow:hidden;-webkit-mask:linear-gradient(90deg,transparent,#000 50%,transparent);mask:linear-gradient(90deg,transparent,#000 50%,transparent);will-change:transform}
+.odo-l>i{position:absolute;inset:0;padding:0 .12em;font-style:normal;color:var(--c-light);will-change:transform}
+:root[data-theme=light] .odo-l>i{color:#A8874C}
+
+/* ================= Xabar yoʻli ================= */
+.dvj,.dvj-l{position:absolute;z-index:1;top:1.625rem;bottom:.125rem;border-radius:2px}
+.dvj{left:calc(.625rem - .75px);width:1.5px;background:var(--c-ti);transform-origin:0 0}
+/* nur: tepaga qarab soʻnuvchi dum, uchi eng yorugʻ */
+.dvj-l{left:calc(.625rem - 1.5px);width:3px;overflow:hidden}
+.dvj-l::before{content:"";position:absolute;inset:0;background:linear-gradient(transparent 20%,var(--c-accent-line) 80%,var(--c-light))}
+.dvj-m{position:absolute;z-index:1;left:0;top:.0938rem;width:1.25rem;height:1.25rem;border-radius:50%;box-shadow:0 0 0 1.5px var(--c-accent-line);opacity:0}
+@media (prefers-reduced-motion:reduce){.dvf{display:none}}
+/* yon menyu yigʻilayotganda (mini) sahifa siljiydi: gorizontal surish chizigʻi chiqmasin */
+.shell{overflow-x:clip}

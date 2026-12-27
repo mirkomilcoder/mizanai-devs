@@ -171,3 +171,5 @@ CREATE TABLE audit (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX audit_time ON audit (id DESC);
+CREATE FUNCTION audit_frozen() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'jurnal yozuvi o''zgartirilmaydi'; END $$;
+CREATE TRIGGER audit_no_change BEFORE UPDATE OR DELETE ON audit FOR EACH ROW EXECUTE FUNCTION audit_frozen();

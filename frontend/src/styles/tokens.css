@@ -1,0 +1,128 @@
+/* MIZAN AI Devs: tokenlar. Qorongʻi mavzu asosiy, yorugʻ mavzu [data-theme=light], test rejimi [data-mode=test].
+   Yangi rang, oʻlcham yoki soya oʻylab topilmaydi: hammasi shu yerdan olinadi. */
+:root{
+  /* shrift */
+  --font:"Mizan Sans",Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono:ui-monospace,"SF Mono",SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+  --t-hero:400 3.75rem/4rem var(--font);        /* 60/64  sahifadagi bitta eng katta raqam */
+  --t-figure-l:400 2.5rem/2.75rem var(--font);  /* 40/44  boʻlimning asosiy raqami */
+  --t-figure-m:500 1.5rem/1.875rem var(--font); /* 24/30  ikkinchi raqam */
+  --t-title:500 1.75rem/2.125rem var(--font);   /* 28/34  sahifa nomi */
+  --t-headline:500 1.1875rem/1.625rem var(--font); /* 19/26 boʻlim nomi */
+  --t-body:400 .9375rem/1.4375rem var(--font);  /* 15/23  matn, jadval, maydon */
+  --t-strong:500 .9375rem/1.4375rem var(--font);
+  --t-caption:400 .875rem/1.25rem var(--font);  /* 14/20  izoh */
+  --t-micro:400 .8125rem/1.125rem var(--font);  /* 13/18  eng kichik matn */
+  --t-code:400 .8438rem/1.5rem var(--mono);     /* 13.5/24 faqat kod va kalit */
+  --ls-hero:-.045em;--ls-figure:-.035em;--ls-title:-.022em;--ls-headline:-.012em;
+
+  /* oraliq: 4 lik qadam */
+  --s-1:.25rem;--s-2:.5rem;--s-3:.75rem;--s-4:1rem;--s-5:1.25rem;--s-6:1.5rem;--s-8:2rem;--s-10:2.5rem;--s-12:3rem;--s-16:4rem;--s-20:5rem;
+  --gutter:1.25rem;          /* sahifa cheti: telefon 20, planshet 32, noutbuk 40, katta 64 */
+  --page-max:110rem;         /* matn va jadval bundan kengaymaydi */
+  --side-w:17rem;--side-mini:4.75rem;
+  --control-h:2.75rem;--control-h-sm:2.25rem;--control-h-lg:3.25rem;
+
+  /* burchak: boshqaruv 10, yuza 14, ustki oyna 18. Pill faqat kalit (switch) va hisoblagichda */
+  --r-xs:.375rem;--r-sm:.5rem;--r-control:.625rem;--r-panel:.875rem;--r-overlay:1.125rem;--r-full:999px;
+
+  --z-sticky:10;--z-top:20;--z-side:30;--z-tabbar:35;--z-scrim:50;--z-drawer:55;--z-dialog:60;--z-pop:70;--z-toast:80;--z-test:90;--z-login:100;
+
+  /* harakat */
+  --d-fast:150ms;--d-base:200ms;--d-slow:300ms;--d-exit:150ms;
+  --e-out:cubic-bezier(.16,1,.3,1);       /* ochilish, kelish */
+  --e-standard:cubic-bezier(.22,1,.36,1); /* siljish */
+  --e-in:cubic-bezier(.5,0,.75,0);        /* yopilish */
+  --e-ribbon:cubic-bezier(.45,.05,.2,1);  /* lenta va yorugʻlik yurishi */
+
+  --safe-b:env(safe-area-inset-bottom,0px);--safe-t:env(safe-area-inset-top,0px);
+}
+@media (min-width:48rem){:root{--gutter:2rem}}
+@media (min-width:80rem){:root{--gutter:2.5rem}}
+@media (min-width:112rem){:root{--gutter:4rem}}
+/* Katta monitorda hamma narsa bir xil nisbatda kattalashadi (rem) */
+@media (min-width:112rem){html{font-size:106.25%}}
+@media (min-width:150rem){html{font-size:118.75%}}
+
+/* ================= Qorongʻi (asosiy) ================= */
+:root,:root[data-theme=dark]{
+  color-scheme:dark;
+  --c-bg:#080A0D;          /* fazo: sahifa foni, menyu */
+  --c-plane:#0D1014;       /* ufq ostidagi yuza: jadval va boʻlimlar shu yerda yotadi */
+  --c-plane-top:#171B20;   /* ufqning yoritilgan cheti */
+  --c-surface:#13171C;     /* panel */
+  --c-surface-2:#1A1F26;   /* ikkinchi darajali tugma, hover, tanlagich */
+  --c-surface-3:#242A32;   /* bosilgan, tanlangan segment */
+  --c-overlay:#15191E;--c-float:#242A32;     /* yon oyna, dialog, menyu */
+  --c-input:#090B0E;       /* maydon: yuzaga oʻyilgan */
+  --c-code:#090B0E;
+  --c-ink:#F4F4F0;--c-ink-2:#A5ABB3;--c-ink-3:#8A919B;--c-ink-inverse:#080A0D;
+  --c-line:#20252C;--c-line-strong:#363D47;--c-field-line:#5E6772;
+  --c-edge:rgba(244,240,230,.07);      /* yuzaning yuqori qirrasidagi yorugʻlik */
+  --c-well:#13171C;--c-well-2:#1A1F26;      /* fon ustidagi boshqaruv: loyiha tanlagich, qidiruv */
+  --c-hover:rgba(244,244,240,.045);--c-press:rgba(244,244,240,.08);--c-press-2:rgba(244,244,240,.13);--c-scrim:rgba(3,4,6,.68);
+  /* oltin */
+  --c-accent:#C4B18C;--c-accent-hi:#D3C19D;--c-accent-lo:#B7A37D;--c-accent-pressed:#AE9A75;
+  --c-accent-ink:#14120D;--c-accent-text:#CDBB97;--c-accent-soft:rgba(196,177,140,.12);--c-accent-line:#C4B18C;
+  /* holat */
+  --c-ok:#83B08E;--c-ok-soft:rgba(131,176,142,.12);
+  --c-warn:#DE9F55;--c-warn-soft:rgba(222,159,85,.1);
+  --c-danger:#D98A80;--c-danger-soft:rgba(217,138,128,.12);--c-danger-fill:#A24C44;--c-danger-fill-ink:#FFF6F3;
+  /* metall: grafik, belgi, monogramma */
+  --c-ti:#8E959E;--c-ti-hi:#D9DBDC;--c-ti-lo:#4C535C;--c-ti-soft:rgba(142,149,158,.16);
+  --c-light:#FFE9CF;                   /* ufqdagi yorugʻlik, faqat 1-2 px chiziqda */
+  --c-warmth:rgba(196,170,128,.13);    /* ufq ostiga tushgan issiq aks */
+  /* grafik qatorlari (tartib bilan; oltin faqat ajratilgan bitta qiymatga) */
+  --c-s1:#D9DBDC;--c-s2:#8E98A6;--c-s3:#A38C67;--c-s4:#5E6976;--c-s5:#3F4853;
+  /* kod */
+  --c-code-str:#CFC3AB;--c-code-key:#A3B3C4;--c-code-fn:#F4F4F0;--c-code-com:#848B95;
+  --c-skeleton:#1A1F26;--c-skeleton-hi:#262C34;--c-focus:#D3C19D;
+  --sh-pop:0 .75rem 2rem -.5rem rgba(0,0,0,.7),0 .125rem .5rem rgba(0,0,0,.4);
+  --sh-overlay:0 1.5rem 4rem -1rem rgba(0,0,0,.85);
+  --sh-btn:inset 0 1px 0 rgba(255,246,228,.38);
+}
+/* ================= Yorugʻ ================= */
+:root[data-theme=light]{
+  color-scheme:light;
+  --c-bg:#F2EFE8;--c-plane:#FAF8F4;--c-plane-top:#FEFDFB;--c-surface:#F3F0E9;--c-surface-2:#E9E5DB;--c-surface-3:#DED8CB;
+  --c-overlay:#FCFAF6;--c-float:#FFFEFB;--c-input:#FFFFFF;--c-code:#EFEBE2;
+  --c-ink:#111316;--c-ink-2:#565B62;--c-ink-3:#5D6167;--c-ink-inverse:#F4F4F0;
+  --c-line:#E3DED3;--c-line-strong:#CBC4B6;--c-field-line:#8F897B;
+  --c-edge:rgba(255,255,255,.9);
+  --c-well:#E8E3D8;--c-well-2:#DFD9CC;--c-hover:rgba(40,32,16,.04);--c-press:rgba(40,32,16,.08);--c-press-2:rgba(40,32,16,.13);--c-scrim:rgba(34,29,20,.42);
+  --c-accent:#C4B18C;--c-accent-hi:#CFBD99;--c-accent-lo:#BDA982;--c-accent-pressed:#B09B72;
+  --c-accent-ink:#14120D;--c-accent-text:#6E5B37;--c-accent-soft:rgba(143,120,76,.14);--c-accent-line:#8F7850;
+  --c-ok:#356343;--c-ok-soft:rgba(59,107,74,.1);
+  --c-warn:#8A5112;--c-warn-soft:rgba(150,104,28,.12);
+  --c-danger:#99433B;--c-danger-soft:rgba(153,67,59,.09);--c-danger-fill:#99433B;--c-danger-fill-ink:#FFF8F5;
+  --c-ti:#6E747C;--c-ti-hi:#2A2D31;--c-ti-lo:#B4B2AC;--c-ti-soft:rgba(86,91,98,.12);
+  --c-light:#8A6F42;--c-warmth:rgba(196,170,120,.14);
+  --c-s1:#2A2D31;--c-s2:#737A84;--c-s3:#A08555;--c-s4:#A9ABAC;--c-s5:#CFCAC0;
+  --c-code-str:#6E5B37;--c-code-key:#3E566E;--c-code-fn:#111316;--c-code-com:#5F6368;
+  --c-skeleton:#E9E5DB;--c-skeleton-hi:#F6F3ED;--c-focus:#7A6540;
+  --sh-pop:0 .75rem 2rem -.75rem rgba(60,48,24,.34),0 .125rem .5rem rgba(60,48,24,.1);
+  --sh-overlay:0 1.5rem 4rem -1rem rgba(60,48,24,.42);
+  --sh-btn:inset 0 1px 0 rgba(255,250,238,.55);
+}
+/* ================= Test rejimi =================
+   Panelning isigʻi soʻnadi: shampan-oltin oʻrniga yalangʻoch titan, fon koʻkish poʻlatga suriladi,
+   butun oyna titan ramkaga olinadi (.testframe). Holat ranglari oʻzgarmaydi. */
+:root{--test-bar:0px;--test-edge:0px}
+:root[data-mode=test]{
+  --test-bar:2.25rem;--test-edge:4px;
+  --c-bg:#080C12;--c-plane:#0C1219;--c-plane-top:#17212C;--c-surface:#121A23;--c-surface-2:#1A2430;--c-surface-3:#25313F;--c-overlay:#141D27;--c-float:#25313F;--c-well:#121A23;--c-well-2:#1A2430;--c-input:#070B10;--c-code:#070B10;
+  --c-ink-3:#97A1AC;--c-line:#1D2833;--c-line-strong:#33424F;
+  --c-accent:#AFC0D2;--c-accent-hi:#BFCEDD;--c-accent-lo:#A0B3C7;--c-accent-pressed:#93A7BC;--c-accent-ink:#0B1219;--c-accent-text:#B4C5D7;
+  --c-accent-soft:rgba(175,192,210,.12);--c-accent-line:#AFC0D2;--c-focus:#BFCEDD;--c-light:#E3EEFA;--c-warmth:rgba(140,170,205,.13);
+  --c-code-str:#B9CBDD;--sh-btn:inset 0 1px 0 rgba(240,248,255,.4);
+  --c-frame:#30414F;--c-frame-ink:#EAF1F8;
+}
+:root[data-theme=light][data-mode=test]{
+  --c-bg:#E4E9EE;--c-plane:#F5F7F9;--c-plane-top:#FCFDFE;--c-surface:#EBEFF3;--c-surface-2:#DEE4EA;--c-surface-3:#CFD8E0;--c-overlay:#F9FBFC;--c-float:#FDFEFF;--c-well:#D7DFE6;--c-well-2:#CBD5DE;--c-input:#FFFFFF;--c-code:#E8EDF1;
+  --c-line:#D8DFE6;--c-line-strong:#B7C2CD;--c-field-line:#7C8894;--c-ink-3:#525B64;--c-code-com:#57606A;--c-ok:#2F5E3D;--c-warn:#7D480E;
+  --c-accent:#44596D;--c-accent-hi:#4F657A;--c-accent-lo:#3D5164;--c-accent-pressed:#344757;--c-accent-ink:#F5F9FC;--c-accent-text:#36506A;
+  --c-accent-soft:rgba(68,89,109,.12);--c-accent-line:#44596D;--c-focus:#36506A;--c-light:#36506A;--c-warmth:rgba(120,150,180,.16);
+  --c-code-str:#36506A;--sh-btn:inset 0 1px 0 rgba(255,255,255,.18);
+  --c-frame:#54697D;--c-frame-ink:#F7FAFC;
+}
+@media (prefers-reduced-motion:reduce){:root{--d-fast:1ms;--d-base:1ms;--d-slow:1ms;--d-exit:1ms}}

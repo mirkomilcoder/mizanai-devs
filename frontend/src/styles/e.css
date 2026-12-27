@@ -1,0 +1,25 @@
+/* E: Yordam */
+.e-help{display:grid;gap:var(--s-10);align-items:start}
+@media (min-width:64rem){.e-help{grid-template-columns:minmax(0,1.35fr) minmax(20rem,.9fr)}.e-side{position:sticky;top:5rem}}
+.e-search{margin-bottom:.875rem}.e-cats{margin-bottom:1.25rem}
+.e-list{display:grid;gap:.5rem}
+.e-q{border-radius:var(--r-control);background:var(--c-surface);box-shadow:inset 0 1px 0 var(--c-edge);transition:background-color var(--d-fast)}
+.e-q summary{display:flex;align-items:center;justify-content:space-between;gap:1rem;min-height:3.5rem;padding:.75rem 1.125rem;font:var(--t-strong);cursor:pointer;list-style:none;border-radius:inherit}
+.e-q summary::-webkit-details-marker{display:none}
+.e-q summary:hover{background:var(--c-hover)}.e-q summary:focus-visible{outline:2px solid var(--c-focus);outline-offset:2px}
+.e-chev{flex:none;color:var(--c-ink-3);transition:transform var(--d-base) var(--e-standard)}
+.e-q[open] .e-chev{transform:rotate(180deg)}
+.e-a{display:grid;gap:.625rem;padding:0 1.125rem 1.125rem;color:var(--c-ink-2);max-width:70ch}
+.e-q[open] .e-a{animation:e-in var(--d-base) var(--e-out)}
+@keyframes e-in{from{opacity:0;transform:translateY(-4px)}}
+@media (prefers-reduced-motion:reduce){.e-q[open] .e-a{animation:none}.e-chev{transition:none}}
+.e-none{display:grid;justify-items:start;gap:.5rem;padding:1.5rem;border-radius:var(--r-panel);box-shadow:inset 0 0 0 1px var(--c-line)}.e-none p{color:var(--c-ink-2)}
+.e-sk{display:block;height:3.5rem;border-radius:var(--r-control)}
+.e-side{display:grid;gap:var(--s-6)}
+.e-contact .row{margin-bottom:.75rem}.e-ph{background:var(--c-warn-soft);color:var(--c-warn)}
+.e-ways{margin:0 -.5rem}.e-ways .li .ic{color:var(--c-ink-2)}
+.e-hours{display:flex;gap:.375rem;align-items:flex-start;margin-top:.75rem}.e-hours .ic{flex:none;margin-top:.125rem}
+.e-report h2{margin-bottom:1rem}
+.e-file{display:inline-flex;align-items:center;gap:.5rem;min-height:2.75rem;padding:0 .875rem;border-radius:var(--r-control);border:1px dashed var(--c-line-strong);color:var(--c-ink-2);font:var(--t-caption);cursor:pointer}
+.e-file:hover{background:var(--c-hover)}.e-file:focus-within{outline:2px solid var(--c-focus);outline-offset:2px}
+.e-done{display:grid;justify-items:start;gap:.5rem}.e-done>.ic{width:1.75rem;height:1.75rem;color:var(--c-ok)}.e-done p{color:var(--c-ink-2)}
