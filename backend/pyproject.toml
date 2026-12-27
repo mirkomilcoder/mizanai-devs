@@ -1,0 +1,39 @@
+[project]
+name = "mizan-devs"
+version = "1.0.0"
+description = "MIZAN AI Devs: tasdiqlash kodlari uchun API, panel va admin"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.32",
+  "asyncpg>=0.30",
+  "redis>=5.2",
+  "httpx>=0.27",
+  "argon2-cffi>=23.1",
+  "pydantic>=2.9",
+  "pydantic-settings>=2.7",
+  "orjson>=3.10",
+  "tzdata>=2024.2",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.3", "pytest-asyncio>=0.25", "ruff>=0.8"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC", "S"]
+ignore = ["B008", "S101", "E501"]
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]

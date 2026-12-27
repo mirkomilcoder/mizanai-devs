@@ -1,0 +1,286 @@
+"""Foydalanuvchi paneli."""
+
+import datetime as dt
+
+from fastapi import APIRouter, Header, Query
+from pydantic import BaseModel, Field
+
+from ..core import db
+from ..core.errors import ApiError
+from ..core.limits import hit
+from ..core.security import check_password, hash_password, new_id, new_key, rand, sha
+from ..services import gateway, hooks, messages, settings
+from . import deps
+from .auth import good_password
+from .deps import Me, Mode, Project
+
+r = APIRouter(prefix="/api/panel", tags=["panel"])
+P = 30
+
+
+def rows(x) -> list[dict]:
+    return [dict(i) for i in x]
+
+
+@r.get("/me")
+async def me(u: Me) -> dict:
+    p, cfg = db.pool(), await settings.get()
+    x = await p.fetchrow(
+        """SELECT id,phone,phone_verified,name,surname,age,purpose,role,verify,verify_reason,verify_requested_at,verified_at,balance,daily_limit,created_at,
+             COALESCE((SELECT n FROM daily_usage WHERE user_id=u.id AND day=$2),0) AS used FROM users u WHERE id=$1""", u["user_id"], messages.today(),
+    )
+    pr = await p.fetch(
+        """SELECT p.id, p.name, p.created_at, (SELECT count(*) FROM api_keys WHERE project_id=p.id AND revoked_at IS NULL) AS keys,
+             EXISTS(SELECT 1 FROM messages WHERE project_id=p.id) AS sent FROM projects p WHERE user_id=$1 ORDER BY id""", u["user_id"],
+    )
+    d = dict(x)
+    lim = d.pop("daily_limit")
+    return {"user": d, "projects": rows(pr), "limit": {"used": d.pop("used"), "max": lim if lim is not None else cfg["daily_limit"]},
+            "price": cfg["price_telegram"], "require_verify": cfg["require_verify"], "telegram_ready": gateway.ready()}
+
+
+class MeIn(BaseModel):
+    name: str = Field(min_length=2, max_length=60)
+    surname: str = Field(min_length=2, max_length=60)
+    age: int = Field(ge=16, le=100)
+    purpose: str = Field(min_length=2, max_length=120)
+
+
+@r.put("/me")
+async def me_put(b: MeIn, u: Me) -> dict:
+    await db.pool().execute("UPDATE users SET name=$2,surname=$3,age=$4,purpose=$5 WHERE id=$1", u["user_id"], b.name.strip(), b.surname.strip(), b.age, b.purpose.strip())
+    return {"ok": True}
+
+
+class PwIn(BaseModel):
+    old: str = Field(max_length=128)
+    password: str = Field(max_length=128)
+
+
+@r.post("/me/password")
+async def password(b: PwIn, u: Me) -> dict:
+    await hit(f"pw:{u['user_id']}", 8, 900)
+    h = await db.pool().fetchval("SELECT password_hash FROM users WHERE id=$1", u["user_id"])
+    if not await check_password(h, b.old):
+        raise ApiError("body_invalid", "Hozirgi parol notoʻgʻri.", field="old")
+    await db.pool().execute("UPDATE users SET password_hash=$2 WHERE id=$1", u["user_id"], await hash_password(good_password(b.password)))
+    await db.pool().execute("DELETE FROM sessions WHERE user_id=$1 AND id<>$2", u["user_id"], u["sid"])
+    deps.forget(u["user_id"])
+    return {"ok": True}
+
+
+class VerIn(BaseModel):
+    note: str = Field(min_length=5, max_length=600)
+
+
+@r.post("/me/verify")
+async def verify(b: VerIn, u: Me) -> dict:
+    if not await db.pool().fetchval(
+        """UPDATE users SET verify='pending', verify_note=$2, verify_reason='', verify_requested_at=now()
+           WHERE id=$1 AND verify IN ('none','rejected') RETURNING true""", u["user_id"], b.note.strip(),
+    ):
+        raise ApiError("conflict", "Soʻrov allaqachon yuborilgan.")
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- loyihalar va kalitlar
+class NameIn(BaseModel):
+    name: str = Field(min_length=2, max_length=50)
+
+
+@r.post("/projects")
+async def project_add(b: NameIn, u: Me) -> dict:
+    if await db.pool().fetchval("SELECT count(*) FROM projects WHERE user_id=$1", u["user_id"]) >= 20:
+        raise ApiError("forbidden", "Koʻpi bilan 20 ta loyiha ochiladi.")
+    return {"id": await db.pool().fetchval("INSERT INTO projects (user_id,name,webhook_secret) VALUES ($1,$2,$3) RETURNING id", u["user_id"], b.name.strip(), "whsec_" + rand(32))}
+
+
+@r.put("/project")
+async def project_put(b: NameIn, p: Project) -> dict:
+    await db.pool().execute("UPDATE projects SET name=$2 WHERE id=$1", p["id"], b.name.strip())
+    return {"ok": True}
+
+
+@r.get("/keys")
+async def keys(p: Project) -> list[dict]:
+    return rows(await db.pool().fetch("SELECT id,name,mode,mask,created_at,last_used_at FROM api_keys WHERE project_id=$1 AND revoked_at IS NULL ORDER BY id DESC", p["id"]))
+
+
+class KeyIn(BaseModel):
+    name: str = Field(min_length=1, max_length=50)
+    mode: str = Field(pattern="^(live|test)$")
+
+
+@r.post("/keys")
+async def key_add(b: KeyIn, p: Project) -> dict:
+    if await db.pool().fetchval("SELECT count(*) FROM api_keys WHERE project_id=$1 AND revoked_at IS NULL", p["id"]) >= 20:
+        raise ApiError("forbidden", "Koʻpi bilan 20 ta kalit. Keraksizini oʻchiring.")
+    k, mask = new_key(b.mode)
+    i = await db.pool().fetchval("INSERT INTO api_keys (project_id,name,mode,hash,mask) VALUES ($1,$2,$3,$4,$5) RETURNING id", p["id"], b.name.strip(), b.mode, sha(k), mask)
+    return {"id": i, "key": k, "mask": mask}
+
+
+@r.delete("/keys/{kid}")
+async def key_del(kid: int, p: Project) -> dict:
+    if not await db.pool().fetchval("UPDATE api_keys SET revoked_at=now() WHERE id=$1 AND project_id=$2 AND revoked_at IS NULL RETURNING true", kid, p["id"]):
+        raise ApiError("not_found")
+    deps.forget(p["user_id"])
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- xabarlar
+class SendIn(BaseModel):
+    to: str = Field(max_length=24)
+    code: str = Field(max_length=12)
+    ttl: int = 300
+
+
+def view(m) -> dict:
+    return {**messages.public(m), "code": m["code_mask"], "source": "api" if m["key_id"] else "panel", "ttl": m["ttl"]}
+
+
+@r.post("/messages")
+async def send(b: SendIn, u: Me, p: Project, mode: Mode, idempotency_key: str | None = Header(None, max_length=100)) -> dict:
+    await hit(f"panel:{u['user_id']}", 30, 60)
+    m, _ = await messages.accept(user_id=u["user_id"], project_id=p["id"], key_id=None, mode=mode, to=b.to, code=b.code, ttl=b.ttl, idem=idempotency_key)
+    return view(m)
+
+
+STATUS = {"yetdi": ("delivered", "read"), "kutilmoqda": ("queued", "sending", "sent"), "xato": ("failed",)}
+
+
+@r.get("/messages")
+async def message_list(p: Project, mode: Mode, status: str = "", q: str = Query("", max_length=40), before: dt.datetime | None = None) -> dict:
+    d = "".join(c for c in q if c.isdigit())
+    x = await db.pool().fetch(
+        """SELECT * FROM messages WHERE project_id=$1 AND mode=$2 AND ($3::text[] IS NULL OR status=ANY($3))
+             AND ($4='' OR id=$4 OR ($5<>'' AND phone LIKE '%'||$5||'%')) AND ($6::timestamptz IS NULL OR created_at<$6)
+           ORDER BY created_at DESC LIMIT $7""", p["id"], mode, list(STATUS[status]) if status in STATUS else None, q.strip(), d, before, P + 1,
+    )
+    return {"items": [view(m) for m in x[:P]], "more": len(x) > P}
+
+
+@r.get("/messages/{mid}")
+async def message_one(mid: str, p: Project) -> dict:
+    m = await db.pool().fetchrow("SELECT * FROM messages WHERE id=$1 AND project_id=$2", mid, p["id"])
+    if m is None:
+        raise ApiError("not_found")
+    return view(m)
+
+
+@r.get("/stats")
+async def stats(p: Project, mode: Mode, days: int = Query(7, ge=2, le=90)) -> dict:
+    c = db.pool()
+    since = dt.datetime.combine(messages.today() - dt.timedelta(days=days - 1), dt.time(), messages.TZ)
+    x = await c.fetch(
+        """SELECT (created_at AT TIME ZONE 'Asia/Tashkent')::date AS day, count(*) AS sent,
+             count(*) FILTER (WHERE status IN ('delivered','read')) AS ok, count(*) FILTER (WHERE status='failed') AS bad,
+             count(*) FILTER (WHERE status='read') AS read, COALESCE(sum(price) FILTER (WHERE NOT refunded),0)::bigint AS cost
+           FROM messages WHERE project_id=$1 AND mode=$2 AND created_at>=$3 GROUP BY 1""", p["id"], mode, since,
+    )
+    by = {i["day"]: dict(i) for i in x}
+    out = [by.get(d, {"day": d, "sent": 0, "ok": 0, "bad": 0, "read": 0, "cost": 0}) for d in (since.date() + dt.timedelta(days=i) for i in range(days))]
+    e = await c.fetch("SELECT error, count(*) AS n FROM messages WHERE project_id=$1 AND mode=$2 AND created_at>=$3 AND status='failed' GROUP BY 1 ORDER BY 2 DESC", p["id"], mode, since)
+    s = await c.fetchval("SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM delivered_at-created_at)) FROM messages WHERE project_id=$1 AND mode=$2 AND created_at>=$3 AND delivered_at IS NOT NULL", p["id"], mode, since)
+    return {"days": out, "errors": [{"error": i["error"], "text": messages.REASONS.get(i["error"], i["error"]), "n": i["n"]} for i in e], "speed": round(float(s), 1) if s is not None else None}
+
+
+@r.get("/home")
+async def home(p: Project, mode: Mode) -> dict:
+    """Bosh sahifa bitta so'rovda: grafik, oxirgi xabarlar, e'tibor kerak ishlar."""
+    c = db.pool()
+    st = await stats(p, mode, 7)
+    last = await c.fetch("SELECT * FROM messages WHERE project_id=$1 AND mode=$2 ORDER BY created_at DESC LIMIT 6", p["id"], mode)
+    bad = await c.fetchval("SELECT count(*) FROM webhook_deliveries WHERE project_id=$1 AND status='failed' AND created_at>now()-interval '1 day'", p["id"])
+    return {"stats": st, "last": [view(m) for m in last], "failed_today": st["days"][-1]["bad"], "webhook_failed": bad}
+
+
+# ---------------------------------------------------------------- webhook va loglar
+@r.get("/webhook")
+async def webhook(p: Project) -> dict:
+    x = await db.pool().fetch("SELECT id,message_id,event,payload,status,attempts,http_status,error,ms,created_at FROM webhook_deliveries WHERE project_id=$1 ORDER BY created_at DESC LIMIT 30", p["id"])
+    return {"url": p["webhook_url"], "secret": p["webhook_secret"], "items": rows(x)}
+
+
+class HookIn(BaseModel):
+    url: str = Field(max_length=500)
+
+
+@r.put("/webhook")
+async def webhook_put(b: HookIn, p: Project) -> dict:
+    await db.pool().execute("UPDATE projects SET webhook_url=$2 WHERE id=$1", p["id"], hooks.check_url(b.url) if b.url.strip() else "")
+    return {"ok": True}
+
+
+@r.post("/webhook/secret")
+async def webhook_secret(p: Project) -> dict:
+    s = "whsec_" + rand(32)
+    await db.pool().execute("UPDATE projects SET webhook_secret=$2 WHERE id=$1", p["id"], s)
+    return {"secret": s}
+
+
+@r.post("/webhook/test")
+async def webhook_test(p: Project) -> dict:
+    if not p["webhook_url"]:
+        raise ApiError("body_invalid", "Avval manzilni saqlang.", field="url")
+    await hit(f"hooktest:{p['id']}", 10, 60)
+    now = dt.datetime.now(messages.TZ).isoformat(timespec="seconds")
+    body = {"event": "message.delivered", "id": "tg_sinov", "channel": "telegram", "to": "+998901234567", "status": "delivered", "price": 0, "mode": "test", "created_at": now, "delivered_at": now}
+    code, err, ms = await hooks.post(p["webhook_url"], p["webhook_secret"], "message.delivered", body)
+    await db.pool().execute(
+        "INSERT INTO webhook_deliveries (id,project_id,event,payload,status,attempts,http_status,error,ms) VALUES ($1,$2,'message.delivered',$3,$4,1,$5,$6,$7)",
+        new_id("wh"), p["id"], body, "failed" if err else "ok", code, err, ms,
+    )
+    return {"ok": not err, "http_status": code, "error": err, "ms": ms}
+
+
+@r.post("/webhook/{wid}/retry")
+async def webhook_retry(wid: str, p: Project) -> dict:
+    if not await db.pool().fetchval("UPDATE webhook_deliveries SET status='pending', attempts=0, next_at=now() WHERE id=$1 AND project_id=$2 AND status='failed' RETURNING true", wid, p["id"]):
+        raise ApiError("not_found")
+    messages.hooks_wake.set()
+    return {"ok": True}
+
+
+@r.get("/logs")
+async def logs(p: Project, mode: Mode, status: str = "", before: dt.datetime | None = None) -> dict:
+    x = await db.pool().fetch(
+        """SELECT * FROM request_logs WHERE project_id=$1 AND mode=$2 AND ($3='' OR ($3='ok' AND status<400) OR ($3='xato' AND status>=400))
+             AND ($4::timestamptz IS NULL OR created_at<$4) ORDER BY created_at DESC LIMIT $5""", p["id"], mode, status, before, P + 1,
+    )
+    return {"items": rows(x[:P]), "more": len(x) > P}
+
+
+# ---------------------------------------------------------------- balans va yordam
+@r.get("/ledger")
+async def ledger(u: Me, kind: str = "", before: int | None = None) -> dict:
+    c = db.pool()
+    kinds = {"kirim": ["topup", "admin", "refund"], "sarf": ["message"]}.get(kind)
+    x = await c.fetch(
+        """SELECT id,kind,amount,balance_after,message_id,note,created_at FROM ledger WHERE user_id=$1 AND ($2::text[] IS NULL OR kind=ANY($2))
+             AND ($3::bigint IS NULL OR id<$3) ORDER BY id DESC LIMIT $4""", u["user_id"], kinds, before, P + 1,
+    )
+    s = await c.fetchrow(
+        """SELECT count(*) FILTER (WHERE NOT refunded) AS n, COALESCE(sum(price) FILTER (WHERE NOT refunded),0)::bigint AS cost
+           FROM messages WHERE user_id=$1 AND mode='live' AND created_at>now()-interval '30 days'""", u["user_id"],
+    )
+    return {"items": rows(x[:P]), "more": len(x) > P, "month": dict(s)}
+
+
+class TicketIn(BaseModel):
+    topic: str = Field(min_length=2, max_length=60)
+    body: str = Field(min_length=10, max_length=3000)
+    ref: str = Field("", max_length=60)
+
+
+@r.get("/tickets")
+async def tickets(u: Me) -> list[dict]:
+    return rows(await db.pool().fetch("SELECT id,topic,body,ref,reply,replied_at,created_at FROM tickets WHERE user_id=$1 ORDER BY id DESC LIMIT 30", u["user_id"]))
+
+
+@r.post("/tickets")
+async def ticket_add(b: TicketIn, u: Me) -> dict:
+    await hit(f"ticket:{u['user_id']}", 8, 3600)
+    return {"id": await db.pool().fetchval("INSERT INTO tickets (user_id,topic,body,ref) VALUES ($1,$2,$3,$4) RETURNING id", u["user_id"], b.topic, b.body.strip(), b.ref.strip())}
+
+

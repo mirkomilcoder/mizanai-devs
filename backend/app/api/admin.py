@@ -1,0 +1,248 @@
+"""Admin panel. Har bir amal `audit` ga yoziladi: kim, kimga, nima, qachon, qayerdan."""
+
+import asyncpg
+from fastapi import APIRouter, Query, Request
+from pydantic import BaseModel, Field
+
+from ..core import db
+from ..core.errors import ApiError
+from ..core.security import hash_password, rand
+from ..services import gateway, ledger, messages, settings, worker
+from . import deps
+from .deps import Admin
+from .panel import STATUS, P, rows, view
+
+r = APIRouter(prefix="/api/admin", tags=["admin"])
+
+
+async def note(c, a, q: Request, action: str, user_id: int | None = None, **data) -> None:
+    await c.execute("INSERT INTO audit (admin_id,user_id,action,data,ip) VALUES ($1,$2,$3,$4,$5)", a["user_id"], user_id, action, data, deps.ip_of(q))
+
+
+@r.get("/overview")
+async def overview(a: Admin) -> dict:
+    c = db.pool()
+    n = await c.fetchrow(
+        """SELECT count(*) AS users, count(*) FILTER (WHERE created_at>now()-interval '7 days') AS new_users, count(*) FILTER (WHERE verify='pending') AS pending,
+             count(*) FILTER (WHERE blocked) AS blocked, COALESCE(sum(balance),0)::bigint AS balances FROM users"""
+    )
+    d = await c.fetch(
+        """SELECT d::date AS day, count(m.id) AS sent, count(m.id) FILTER (WHERE m.status IN ('delivered','read')) AS ok, count(m.id) FILTER (WHERE m.status='failed') AS bad,
+             COALESCE(sum(m.price) FILTER (WHERE NOT m.refunded),0)::bigint AS income, COALESCE(sum(m.provider_cost) FILTER (WHERE NOT m.refunded),0)::float AS cost_usd
+           FROM generate_series(($1::date-29)::timestamp, $1::date::timestamp, '1 day') d
+           LEFT JOIN messages m ON m.mode='live' AND m.created_at>=(d AT TIME ZONE 'Asia/Tashkent') AND m.created_at<((d+interval '1 day') AT TIME ZONE 'Asia/Tashkent')
+           GROUP BY 1 ORDER BY 1""", messages.today(),
+    )
+    t = await c.fetchval("SELECT count(*) FROM tickets WHERE replied_at IS NULL")
+    q = await c.fetchval("SELECT count(*) FROM messages WHERE status='queued'")
+    top = await c.fetch("SELECT u.id,u.name,u.surname,u.phone,count(*) AS n FROM messages m JOIN users u ON u.id=m.user_id WHERE m.mode='live' AND m.created_at>now()-interval '30 days' GROUP BY u.id ORDER BY n DESC LIMIT 5")
+    return {**dict(n), "days": rows(d), "tickets": t, "queue": q, "top": rows(top), "telegram_ready": gateway.ready(),
+            "telegram_error": worker.alerts.get("telegram", ""), "telegram_balance": worker.alerts.get("telegram_balance")}
+
+
+@r.get("/users")
+async def users(a: Admin, q: str = Query("", max_length=60), f: str = "", page: int = Query(1, ge=1, le=10000)) -> dict:
+    w = """($1='' OR ($2<>'' AND phone LIKE '%'||$2||'%') OR (name||' '||surname) ILIKE '%'||$1||'%')
+           AND ($3='' OR ($3='kutmoqda' AND verify='pending') OR ($3='tasdiqlangan' AND verify='ok') OR ($3='yangi' AND verify IN ('none','rejected'))
+             OR ($3='bloklangan' AND blocked) OR ($3='admin' AND role='admin'))"""
+    d = "".join(c for c in q if c.isdigit())
+    s = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    x = await db.pool().fetch(
+        f"""SELECT id,phone,name,surname,role,verify,blocked,balance,created_at,last_seen_at,count(*) OVER () AS total,
+              (SELECT count(*) FROM messages m WHERE m.user_id=u.id AND m.mode='live' AND m.created_at>now()-interval '30 days') AS sent
+            FROM users u WHERE {w} ORDER BY (verify='pending') DESC, id DESC LIMIT {P} OFFSET $4""",  # noqa: S608 (w o'zgarmas)
+        s, d, f, (page - 1) * P,
+    )
+    total = x[0]["total"] if x else 0
+    return {"items": [{k: v for k, v in dict(i).items() if k != "total"} for i in x], "total": total, "pages": max(1, -(-total // P))}
+
+
+@r.get("/users/{uid}")
+async def user(uid: int, a: Admin) -> dict:
+    c = db.pool()
+    u = await c.fetchrow(
+        """SELECT id,phone,phone_verified,name,surname,age,purpose,role,verify,verify_note,verify_reason,verify_requested_at,verified_at,blocked,block_reason,balance,daily_limit,created_at,last_seen_at,
+             COALESCE((SELECT n FROM daily_usage WHERE user_id=u.id AND day=$2),0) AS used_today FROM users u WHERE id=$1""", uid, messages.today(),
+    )
+    if u is None:
+        raise ApiError("not_found")
+    s = await c.fetchrow("SELECT count(*) AS sent, count(*) FILTER (WHERE status='failed') AS bad, COALESCE(sum(price) FILTER (WHERE NOT refunded),0)::bigint AS spent FROM messages WHERE user_id=$1 AND mode='live'", uid)
+    lg = await c.fetch("SELECT l.id,l.kind,l.amount,l.balance_after,l.note,l.created_at,a.name AS admin FROM ledger l LEFT JOIN users a ON a.id=l.admin_id WHERE l.user_id=$1 ORDER BY l.id DESC LIMIT 20", uid)
+    ms = await c.fetch("SELECT * FROM messages WHERE user_id=$1 ORDER BY created_at DESC LIMIT 10", uid)
+    pr = await c.fetch("SELECT p.id,p.name,p.webhook_url,(SELECT count(*) FROM api_keys WHERE project_id=p.id AND revoked_at IS NULL) AS keys FROM projects p WHERE user_id=$1 ORDER BY id", uid)
+    return {"user": dict(u), "stats": dict(s), "ledger": rows(lg), "messages": [view(m) for m in ms], "projects": rows(pr), "default_limit": (await settings.get())["daily_limit"]}
+
+
+class MoneyIn(BaseModel):
+    amount: int = Field(ge=-100_000_000, le=100_000_000)  # manfiy: ayirish
+    note: str = Field(min_length=3, max_length=200)
+    key: str = Field(min_length=8, max_length=60)  # bitta oyna uchun bitta: ikki marta bosilsa ham bir marta qo'shiladi
+
+
+@r.post("/users/{uid}/balance")
+async def money(uid: int, b: MoneyIn, a: Admin, q: Request) -> dict:
+    if b.amount == 0:
+        raise ApiError("body_invalid", "Summani yozing.", field="amount")
+    try:
+        async with db.pool().acquire() as c, c.transaction():
+            if not await c.fetchval("SELECT 1 FROM users WHERE id=$1", uid):
+                raise ApiError("not_found")
+            bal = await ledger.move(c, uid, b.amount, "admin", admin_id=a["user_id"], note=b.note.strip(), idem_key=f"admin:{b.key}")
+            await note(c, a, q, "balance", uid, amount=b.amount, note=b.note.strip(), balance=bal)
+    except asyncpg.UniqueViolationError as e:
+        raise ApiError("conflict", "Bu amal allaqachon bajarilgan.") from e
+    except ApiError as e:
+        if e.code == "balance_low":
+            raise ApiError("body_invalid", "Balansda buncha pul yoʻq.", field="amount") from e
+        raise
+    return {"balance": bal}
+
+
+class VerifyIn(BaseModel):
+    ok: bool
+    reason: str = Field("", max_length=300)
+
+
+@r.post("/users/{uid}/verify")
+async def verify(uid: int, b: VerifyIn, a: Admin, q: Request) -> dict:
+    if not b.ok and len(b.reason.strip()) < 3:
+        raise ApiError("body_invalid", "Sababini yozing, foydalanuvchi koʻradi.", field="reason")
+    bonus = int((await settings.get())["welcome_bonus"])
+    async with db.pool().acquire() as c, c.transaction():
+        if not await c.fetchval(
+            "UPDATE users SET verify=$2, verify_reason=$3, verified_at=CASE WHEN $2='ok' THEN now() END WHERE id=$1 AND verify<>$2 RETURNING true",
+            uid, "ok" if b.ok else "rejected", "" if b.ok else b.reason.strip(),
+        ):
+            raise ApiError("conflict", "Holat allaqachon shunday.")
+        if b.ok and bonus > 0 and not await c.fetchval("SELECT 1 FROM ledger WHERE idem_key=$1", f"bonus:{uid}"):
+            await ledger.move(c, uid, bonus, "admin", admin_id=a["user_id"], note="Tanishuv sovgʻasi", idem_key=f"bonus:{uid}")
+        await note(c, a, q, "verify" if b.ok else "reject", uid, reason=b.reason.strip())
+    return {"ok": True}
+
+
+class BlockIn(BaseModel):
+    blocked: bool
+    reason: str = Field("", max_length=300)
+
+
+@r.post("/users/{uid}/block")
+async def block(uid: int, b: BlockIn, a: Admin, q: Request) -> dict:
+    if uid == a["user_id"]:
+        raise ApiError("forbidden", "Oʻzingizni bloklay olmaysiz.")
+    async with db.pool().acquire() as c, c.transaction():
+        if not await c.fetchval("UPDATE users SET blocked=$2, block_reason=$3 WHERE id=$1 RETURNING true", uid, b.blocked, b.reason.strip() if b.blocked else ""):
+            raise ApiError("not_found")
+        if b.blocked:
+            await c.execute("DELETE FROM sessions WHERE user_id=$1", uid)
+        await note(c, a, q, "block" if b.blocked else "unblock", uid, reason=b.reason.strip())
+    deps.forget(uid)
+    return {"ok": True}
+
+
+class LimitIn(BaseModel):
+    daily_limit: int | None = Field(None, ge=0, le=1_000_000)
+
+
+@r.post("/users/{uid}/limit")
+async def limit(uid: int, b: LimitIn, a: Admin, q: Request) -> dict:
+    async with db.pool().acquire() as c, c.transaction():
+        if not await c.fetchval("UPDATE users SET daily_limit=$2 WHERE id=$1 RETURNING true", uid, b.daily_limit):
+            raise ApiError("not_found")
+        await note(c, a, q, "limit", uid, daily_limit=b.daily_limit)
+    return {"ok": True}
+
+
+class RoleIn(BaseModel):
+    role: str = Field(pattern="^(user|admin)$")
+
+
+@r.post("/users/{uid}/role")
+async def role(uid: int, b: RoleIn, a: Admin, q: Request) -> dict:
+    if uid == a["user_id"]:
+        raise ApiError("forbidden", "Oʻz huquqingizni oʻzgartira olmaysiz.")
+    async with db.pool().acquire() as c, c.transaction():
+        if not await c.fetchval("UPDATE users SET role=$2 WHERE id=$1 RETURNING true", uid, b.role):
+            raise ApiError("not_found")
+        await note(c, a, q, "role", uid, role=b.role)
+    deps.forget(uid)
+    return {"ok": True}
+
+
+@r.post("/users/{uid}/password")
+async def temp_password(uid: int, a: Admin, q: Request) -> dict:
+    """Vaqtinchalik parol: bir marta ko'rsatiladi, eski sessiyalar yopiladi."""
+    if uid == a["user_id"]:
+        raise ApiError("forbidden", "Oʻz parolingizni Profilda almashtiring.")
+    pw = rand(9) + "7a"
+    h = await hash_password(pw)
+    async with db.pool().acquire() as c, c.transaction():
+        if not await c.fetchval("UPDATE users SET password_hash=$2 WHERE id=$1 RETURNING true", uid, h):
+            raise ApiError("not_found")
+        await c.execute("DELETE FROM sessions WHERE user_id=$1", uid)
+        await note(c, a, q, "password", uid)
+    deps.forget(uid)
+    return {"password": pw}
+
+
+@r.get("/messages")
+async def msgs(a: Admin, status: str = "", q: str = Query("", max_length=40), page: int = Query(1, ge=1, le=2000)) -> dict:
+    d = "".join(c for c in q if c.isdigit())
+    x = await db.pool().fetch(
+        """SELECT m.*, u.name AS u_name, u.surname AS u_surname, p.name AS p_name FROM messages m JOIN users u ON u.id=m.user_id JOIN projects p ON p.id=m.project_id
+           WHERE m.mode='live' AND ($1::text[] IS NULL OR m.status=ANY($1)) AND ($2='' OR m.id=$2 OR ($3<>'' AND m.phone LIKE '%'||$3||'%'))
+           ORDER BY m.created_at DESC LIMIT $4 OFFSET $5""", list(STATUS[status]) if status in STATUS else None, q.strip(), d, P + 1, (page - 1) * P,
+    )
+    return {"items": [{**view(m), "user_id": m["user_id"], "user": f"{m['u_name']} {m['u_surname']}", "project": m["p_name"], "cost_usd": float(m["provider_cost"] or 0)} for m in x[:P]], "more": len(x) > P}
+
+
+@r.get("/tickets")
+async def tickets(a: Admin, open: bool = True) -> list[dict]:
+    return rows(await db.pool().fetch(
+        """SELECT t.*, u.name, u.surname, u.phone FROM tickets t JOIN users u ON u.id=t.user_id
+           WHERE (t.replied_at IS NULL)=$1 ORDER BY CASE WHEN $1 THEN t.id ELSE -t.id END LIMIT 100""", open))
+
+
+class ReplyIn(BaseModel):
+    reply: str = Field(min_length=2, max_length=3000)
+
+
+@r.post("/tickets/{tid}")
+async def reply(tid: int, b: ReplyIn, a: Admin, q: Request) -> dict:
+    async with db.pool().acquire() as c, c.transaction():
+        uid = await c.fetchval("UPDATE tickets SET reply=$2, replied_at=now(), replied_by=$3 WHERE id=$1 RETURNING user_id", tid, b.reply.strip(), a["user_id"])
+        if uid is None:
+            raise ApiError("not_found")
+        await note(c, a, q, "reply", uid, ticket=tid)
+    return {"ok": True}
+
+
+class SetIn(BaseModel):
+    price_telegram: int = Field(ge=0, le=100_000)
+    daily_limit: int = Field(ge=0, le=1_000_000)
+    welcome_bonus: int = Field(ge=0, le=1_000_000)
+    require_verify: bool
+    signup_open: bool
+
+
+@r.get("/settings")
+async def sget(a: Admin) -> dict:
+    return await settings.get()
+
+
+@r.put("/settings")
+async def sput(b: SetIn, a: Admin, q: Request) -> dict:
+    old, new = await settings.get(), b.model_dump()
+    async with db.pool().acquire() as c, c.transaction():
+        await settings.put(c, new)
+        await note(c, a, q, "settings", None, **{k: [old[k], v] for k, v in new.items() if old[k] != v})
+    settings.drop()
+    return new
+
+
+@r.get("/audit")
+async def audit(a: Admin, before: int | None = None) -> dict:
+    x = await db.pool().fetch(
+        """SELECT l.id,l.action,l.data,l.ip,l.created_at,l.user_id, a.name||' '||a.surname AS admin, u.name||' '||u.surname AS "user" FROM audit l
+           LEFT JOIN users a ON a.id=l.admin_id LEFT JOIN users u ON u.id=l.user_id WHERE ($1::bigint IS NULL OR l.id<$1) ORDER BY l.id DESC LIMIT $2""", before, P + 1,
+    )
+    return {"items": rows(x[:P]), "more": len(x) > P}
