@@ -527,3 +527,9 @@ async def test_only_uzbekistan(tg, monkeypatch):
     assert (await c.get("/api/auth/config", headers={**cf, "cf-ipcountry": "US"})).status_code == 403
     monkeypatch.setattr(config(), "geo_off", True)
     assert (await c.get("/api/auth/config", headers=us)).status_code == 200
+
+
+def test_country_through_tunnel(monkeypatch):
+    monkeypatch.setattr(config(), "trusted_proxies", 1)
+    h = [(b"x-forwarded-for", b"84.54.70.9, 8.8.8.8, 10.0.0.2"), (b"cf-connecting-ip", b"8.8.8.8"), (b"cf-ipcountry", b"US")]
+    assert deps.client(Request({"type": "http", "headers": h, "client": ("172.18.0.2", 1)})) == ("8.8.8.8", "US")

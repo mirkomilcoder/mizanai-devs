@@ -74,7 +74,10 @@ def client(r: Request) -> tuple[str, str]:
             continue
         out = a
         if kind == "cloudflare":
-            out, land = _addr(r.headers.get("cf-connecting-ip", "")), r.headers.get("cf-ipcountry", "")[:2].upper()
+            out = _addr(r.headers.get("cf-connecting-ip", ""))
+        if out is not None and out == _addr(r.headers.get("cf-connecting-ip", "")):  # tunnel orqali: Cloudflare ham shu manzilni aytyapti
+            land = r.headers.get("cf-ipcountry", "")[:2].upper()
+            kinds.append("cf tasdiqladi")
         break
     else:  # tashqi manzil umuman ko'rinmadi (tunnel)
         out = _addr(r.headers.get("cf-connecting-ip", "")) or peer
