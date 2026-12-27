@@ -78,19 +78,34 @@ async def accept(
     mid = new_id("tg")
     try:
         async with p.acquire() as c, c.transaction():
-            u = await c.fetchrow("SELECT blocked, verify, daily_limit FROM users WHERE id=$1 FOR NO KEY UPDATE", user_id)
+            u = await c.fetchrow("SELECT blocked, verify, daily_limit, device, signup_ip FROM users WHERE id=$1 FOR NO KEY UPDATE", user_id)
             if u is None or u["blocked"]:
                 raise ApiError("blocked")
             if live:
                 if cfg["require_verify"] and u["verify"] != "ok":
                     raise ApiError("not_verified")
-                limit = u["daily_limit"] if u["daily_limit"] is not None else int(cfg["daily_limit"])
-                n = await c.fetchval(
-                    """INSERT INTO daily_usage (user_id, day, n) VALUES ($1,$2,1)
-                       ON CONFLICT (user_id, day) DO UPDATE SET n = daily_usage.n + 1 RETURNING n""", user_id, today(),
+                ok = u["verify"] == "ok"
+                lim, now = settings.limits_of(cfg, u["daily_limit"], ok), dt.datetime.now(TZ)
+                n = await c.fetchrow(
+                    """INSERT INTO daily_usage (user_id, day, n, hour, hour_n) VALUES ($1,$2,1,$3,1)
+                       ON CONFLICT (user_id, day) DO UPDATE SET n = daily_usage.n + 1, hour = $3,
+                         hour_n = CASE WHEN daily_usage.hour = $3 THEN daily_usage.hour_n + 1 ELSE 1 END RETURNING n, hour_n""", user_id, now.date(), now.hour,
                 )
-                if n > limit:
+                if n["n"] > lim["day"]:
                     raise ApiError("limit_reached")
+                if n["hour_n"] > lim["hour"]:
+                    raise ApiError("limit_reached", f"Soatlik limit tugadi: {lim['hour']} ta. {now.hour + 1:02}:00 da yangilanadi.", retry_after=3600 - now.minute * 60 - now.second)
+                if await c.fetchval("SELECT sum(n) FROM daily_usage WHERE user_id=$1 AND day>=$2", user_id, now.date().replace(day=1)) > lim["month"]:
+                    raise ApiError("limit_reached", f"Oylik limit tugadi: {lim['month']} ta. Koʻproq kerak boʻlsa, Yordamga yozing.")
+                if not ok and u["daily_limit"] is None and (u["device"] or u["signup_ip"]):
+                    # Ko'p hisob ochib limitni ko'paytirib bo'lmaydi: bitta qurilma bitta limit, bitta IP esa 5 barobari (mobil operatorda IP umumiy)
+                    s = await c.fetchrow(
+                        """SELECT COALESCE(sum(d.n) FILTER (WHERE x.device<>'' AND x.device=$1),0) AS dev, COALESCE(sum(d.n) FILTER (WHERE x.signup_ip<>'' AND x.signup_ip=$2),0) AS ip
+                           FROM users x JOIN daily_usage d ON d.user_id=x.id AND d.day=$3
+                           WHERE x.verify<>'ok' AND ((x.device<>'' AND x.device=$1) OR (x.signup_ip<>'' AND x.signup_ip=$2))""", u["device"], u["signup_ip"], now.date(),
+                    )
+                    if s["dev"] > lim["day"] or s["ip"] > lim["day"] * 5:
+                        raise ApiError("limit_reached", "Tasdiqlanmagan hisoblarning umumiy limiti tugadi. Hisobingizni tasdiqlang yoki ertaga qayta urinib koʻring.")
             m = await c.fetchrow(
                 """INSERT INTO messages (id,user_id,project_id,key_id,mode,phone,code,code_mask,ttl,price,idem_key)
                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *""",
@@ -128,7 +143,7 @@ async def advance(mid: str, status: str, *, error: str = "", at: dt.datetime | N
         if m["refunded"]:
             await ledger.move(c, m["user_id"], m["price"], "refund", message_id=mid, note=REASONS.get(error, error))
         if m["status"] == "failed" and m["mode"] == "live":
-            await c.execute("UPDATE daily_usage SET n = GREATEST(n-1,0) WHERE user_id=$1 AND day=$2", m["user_id"], m["created_at"].astimezone(TZ).date())
+            await c.execute("UPDATE daily_usage SET n = GREATEST(n-1,0), hour_n = GREATEST(hour_n-1,0) WHERE user_id=$1 AND day=$2", m["user_id"], m["created_at"].astimezone(TZ).date())
         if final and await c.fetchval("SELECT webhook_url <> '' FROM projects WHERE id=$1", m["project_id"]):
             await c.execute(
                 "INSERT INTO webhook_deliveries (id,project_id,message_id,event,payload) VALUES ($1,$2,$3,$4,$5)",

@@ -1,6 +1,8 @@
 """Kim so'rayapti: panel sessiyasi (cookie) yoki API kaliti. Natija bir necha soniya xotirada."""
 
 import datetime as dt
+import ipaddress
+import logging
 import secrets
 import time
 from typing import Annotated
@@ -14,7 +16,7 @@ from ..core.limits import hit
 from ..core.security import sha
 
 COOKIE = "mizan_devs"
-DAYS = 30
+DAYS, MAX_DEVICES = 30, 10
 _sess: dict[str, tuple[float, object]] = {}
 _keys: dict[str, tuple[float, object]] = {}
 TTL = 5.0
@@ -36,12 +38,54 @@ def _put(cache: dict, k: str, v: object) -> None:
     cache[k] = (time.monotonic() + TTL, v)
 
 
+log = logging.getLogger("devs.ip")
+# Cloudflare manzillari (cloudflare.com/ips). CF-Connecting-IP ga faqat so'rov chindan Cloudflare'dan kelgan bo'lsa ishonamiz
+CF = [ipaddress.ip_network(i) for i in (
+    "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22", "141.101.64.0/18", "108.162.192.0/18", "190.93.240.0/20",
+    "188.114.96.0/20", "197.234.240.0/22", "198.41.128.0/17", "162.158.0.0/15", "104.16.0.0/13", "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
+    "2400:cb00::/32", "2606:4700::/32", "2803:f800::/32", "2405:b500::/32", "2405:8100::/32", "2a06:98c0::/29", "2c0f:f248::/32")]
+_seen: set[str] = set()
+
+
+def _addr(v: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        a = ipaddress.ip_address(v.strip())
+    except ValueError:
+        return None
+    return getattr(a, "ipv4_mapped", None) or a
+
+
 def ip_of(r: Request) -> str:
-    n = config().trusted_proxies
-    if n and (x := r.headers.get("x-forwarded-for")):
-        parts = [i.strip() for i in x.split(",")]
-        return parts[-min(n, len(parts))][:64]
-    return r.client.host if r.client else ""
+    return client(r)[0]
+
+
+def client(r: Request) -> tuple[str, str]:
+    """Haqiqiy mijoz manzili va Cloudflare aytgan davlat (bo'lsa). Odam X-Forwarded-For ga o'zi yozgan qiymat zanjirning chap tomonida qoladi, unga yetib bormaymiz.
+    IPv6 da bitta odamga butun /64 beriladi: limit aylanib o'tilmasin uchun shu bo'lak qaytadi."""
+    peer = _addr(r.client.host) if r.client else None
+    if not config().trusted_proxies:
+        return _short(peer), ""
+    chain = [*(_addr(i) for i in r.headers.get("x-forwarded-for", "").split(",") if i.strip()), peer]
+    kinds, out, land = [], None, ""
+    for a in reversed(chain):
+        kind = "?" if a is None else "ichki" if not a.is_global else "cloudflare" if any(a in n for n in CF if n.version == a.version) else "mijoz"
+        kinds.append(kind)
+        if kind == "ichki":
+            continue
+        out = a
+        if kind == "cloudflare":
+            out, land = _addr(r.headers.get("cf-connecting-ip", "")), r.headers.get("cf-ipcountry", "")[:2].upper()
+        break
+    else:  # tashqi manzil umuman ko'rinmadi (tunnel)
+        out = _addr(r.headers.get("cf-connecting-ip", "")) or peer
+    if (k := " < ".join(kinds)) not in _seen and len(_seen) < 20:
+        _seen.add(k)
+        log.info("Proksi zanjiri: %s", k)  # manzilsiz, faqat turi
+    return _short(out or peer), land
+
+
+def _short(a: ipaddress.IPv4Address | ipaddress.IPv6Address | None) -> str:
+    return "" if a is None else str(a) if a.version == 4 else str(ipaddress.ip_network((a, 64), strict=False))
 
 
 async def open_session(r: Request, resp: Response, user_id: int) -> None:
@@ -50,7 +94,18 @@ async def open_session(r: Request, resp: Response, user_id: int) -> None:
         "INSERT INTO sessions (id,user_id,ip,agent,expires_at) VALUES ($1,$2,$3,$4,$5)",
         sha(tok), user_id, ip_of(r), r.headers.get("user-agent", "")[:200], dt.datetime.now(dt.UTC) + dt.timedelta(days=DAYS),
     )
+    await db.pool().execute(  # eng eski qurilmalar chiqariladi
+        "DELETE FROM sessions WHERE user_id=$1 AND id NOT IN (SELECT id FROM sessions WHERE user_id=$1 ORDER BY created_at DESC LIMIT $2)", user_id, MAX_DEVICES)
     resp.set_cookie(COOKIE, tok, max_age=DAYS * 86400, httponly=True, secure=not config().dev, samesite="lax", path="/")
+
+
+def device_of(r: Request, resp: Response) -> str:
+    """Brauzerning tasodifiy belgisi: bitta odam ochgan hisoblarni bog'lash uchun, boshqa narsaga ishlatilmaydi."""
+    v = r.cookies.get("mizan_dev", "")
+    if not (len(v) == 32 and v.isascii() and v.isalnum()):
+        v = secrets.token_hex(16)
+        resp.set_cookie("mizan_dev", v, max_age=400 * 86400, httponly=True, secure=not config().dev, samesite="lax", path="/")
+    return v
 
 
 async def session(r: Request):

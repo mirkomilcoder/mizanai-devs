@@ -9,7 +9,7 @@ from ..core import db
 from ..core.errors import ApiError
 from ..core.limits import hit
 from ..core.security import check_password, hash_password, new_id, new_key, rand, sha
-from ..services import gateway, hooks, messages, settings
+from ..services import gateway, hooks, messages, payments, settings
 from . import deps
 from .auth import good_password
 from .deps import Me, Mode, Project
@@ -27,16 +27,18 @@ async def me(u: Me) -> dict:
     p, cfg = db.pool(), await settings.get()
     x = await p.fetchrow(
         """SELECT id,phone,phone_verified,name,surname,age,purpose,role,verify,verify_reason,verify_requested_at,verified_at,balance,daily_limit,created_at,
-             COALESCE((SELECT n FROM daily_usage WHERE user_id=u.id AND day=$2),0) AS used FROM users u WHERE id=$1""", u["user_id"], messages.today(),
+             COALESCE((SELECT n FROM daily_usage WHERE user_id=u.id AND day=$2),0) AS used,
+             COALESCE((SELECT hour_n FROM daily_usage WHERE user_id=u.id AND day=$2 AND hour=$3),0) AS used_hour,
+             COALESCE((SELECT sum(n) FROM daily_usage WHERE user_id=u.id AND day>=date_trunc('month',$2::date)),0)::int AS used_month FROM users u WHERE id=$1""", u["user_id"], messages.today(), dt.datetime.now(messages.TZ).hour,
     )
     pr = await p.fetch(
         """SELECT p.id, p.name, p.created_at, (SELECT count(*) FROM api_keys WHERE project_id=p.id AND revoked_at IS NULL) AS keys,
              EXISTS(SELECT 1 FROM messages WHERE project_id=p.id) AS sent FROM projects p WHERE user_id=$1 ORDER BY id""", u["user_id"],
     )
     d = dict(x)
-    lim = d.pop("daily_limit")
-    return {"user": d, "projects": rows(pr), "limit": {"used": d.pop("used"), "max": lim if lim is not None else cfg["daily_limit"]},
-            "price": cfg["price_telegram"], "require_verify": cfg["require_verify"], "telegram_ready": gateway.ready()}
+    lim = settings.limits_of(cfg, d.pop("daily_limit"), d["verify"] == "ok")
+    return {"user": d, "projects": rows(pr), "limit": {"used": d.pop("used"), "max": lim["day"], "hour": lim["hour"], "used_hour": d.pop("used_hour"), "month": lim["month"], "used_month": d.pop("used_month")},
+            "price": cfg["price_telegram"], "require_verify": cfg["require_verify"], "full_limit": cfg["daily_limit"], "telegram_ready": gateway.ready(), "pay": payments.providers()}
 
 
 class MeIn(BaseModel):
@@ -64,6 +66,20 @@ async def password(b: PwIn, u: Me) -> dict:
     if not await check_password(h, b.old):
         raise ApiError("body_invalid", "Hozirgi parol notoʻgʻri.", field="old")
     await db.pool().execute("UPDATE users SET password_hash=$2 WHERE id=$1", u["user_id"], await hash_password(good_password(b.password)))
+    await db.pool().execute("DELETE FROM sessions WHERE user_id=$1 AND id<>$2", u["user_id"], u["sid"])
+    deps.forget(u["user_id"])
+    return {"ok": True}
+
+
+@r.get("/me/sessions")
+async def sessions(u: Me) -> list[dict]:
+    x = await db.pool().fetch("SELECT id,ip,agent,created_at FROM sessions WHERE user_id=$1 AND expires_at>now() ORDER BY created_at DESC", u["user_id"])
+    return [{"id": i["id"][:16], "ip": i["ip"], "agent": i["agent"], "created_at": i["created_at"], "current": i["id"] == u["sid"]} for i in x]
+
+
+@r.post("/me/sessions/close")
+async def sessions_close(u: Me) -> dict:
+    """Shu qurilmadan boshqa hammasidan chiqish."""
     await db.pool().execute("DELETE FROM sessions WHERE user_id=$1 AND id<>$2", u["user_id"], u["sid"])
     deps.forget(u["user_id"])
     return {"ok": True}
@@ -265,6 +281,25 @@ async def ledger(u: Me, kind: str = "", before: int | None = None) -> dict:
            FROM messages WHERE user_id=$1 AND mode='live' AND created_at>now()-interval '30 days'""", u["user_id"],
     )
     return {"items": rows(x[:P]), "more": len(x) > P, "month": dict(s)}
+
+
+class PayIn(BaseModel):
+    provider: str = Field(pattern="^(click|payme)$")
+    amount: int
+
+
+@r.post("/payments")
+async def pay(b: PayIn, u: Me) -> dict:
+    await hit(f"pay:{u['user_id']}", 30, 3600)
+    return await payments.create(u["user_id"], b.provider, b.amount)
+
+
+@r.get("/payments/{pid}")
+async def pay_one(pid: int, u: Me) -> dict:
+    p = await db.pool().fetchrow("SELECT id,provider,amount,status FROM payments WHERE id=$1 AND user_id=$2", pid, u["user_id"])
+    if p is None:
+        raise ApiError("not_found")
+    return dict(p)
 
 
 class TicketIn(BaseModel):

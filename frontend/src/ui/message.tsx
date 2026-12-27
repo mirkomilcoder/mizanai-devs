@@ -36,7 +36,9 @@ export function useGate(): { t: string; d: string; btn?: string; to?: string } |
   if (me.require_verify && v !== "ok") return v === "pending" ? { t: "Hisobingiz tekshiruvda", d: "Tasdiqlanishi bilan jonli yuborish ochiladi. Test rejimi hozir ham ishlaydi.", btn: "Holatni koʻrish", to: "/profil?b=tasdiq" }
     : v === "rejected" ? { t: "Tasdiqlash rad etildi", d: me.user.verify_reason || "Maʼlumotni toʻgʻrilab, qayta yuboring.", btn: "Qayta yuborish", to: "/profil?b=tasdiq" }
       : { t: "Hisobingiz hali tasdiqlanmagan", d: "Jonli yuborish uchun hisobni tasdiqlang. Test rejimi hozir ham ishlaydi.", btn: "Tasdiqlash", to: "/profil?b=tasdiq" };
-  if (me.limit.used >= me.limit.max) return { t: "Bugungi limit tugadi", d: `Kuniga ${me.limit.max} ta kod. Ertaga 00:00 da yangilanadi, koʻproq kerak boʻlsa yozing.`, btn: "Limitni oshirish", to: "/yordam?mavzu=limit" };
+  if (me.limit.used < me.limit.max && me.limit.used_hour >= me.limit.hour) return { t: "Shu soat limiti tugadi", d: `Soatiga ${me.limit.hour} ta kod. Yangi soat boshlanganda ochiladi.`, ...(v !== "ok" && { btn: "Limitni oshirish", to: "/profil?b=tasdiq" }) };
+  if (me.limit.used_month >= me.limit.month) return { t: "Oylik limit tugadi", d: `Oyiga ${me.limit.month} ta kod. Koʻproq kerak boʻlsa, yozing.`, btn: "Limitni oshirish", to: v === "ok" ? "/yordam?mavzu=limit" : "/profil?b=tasdiq" };
+  if (me.limit.used >= me.limit.max) return { t: "Bugungi limit tugadi", d: `Kuniga ${me.limit.max} ta kod. Ertaga 00:00 da yangilanadi, ${v === "ok" ? "koʻproq kerak boʻlsa yozing" : `tasdiqlansangiz ${me.full_limit} ta boʻladi`}.`, btn: "Limitni oshirish", to: v === "ok" ? "/yordam?mavzu=limit" : "/profil?b=tasdiq" };
   if (me.user.balance < me.price) return { t: "Balans yetmaydi", d: `Bitta kod ${som(me.price)}, balansda ${som(me.user.balance)}.`, btn: "Toʻldirish", to: "/balans" };
   return null;
 }

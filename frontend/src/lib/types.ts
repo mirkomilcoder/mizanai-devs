@@ -5,7 +5,7 @@ export type User = {
   verify: Verify; verify_reason: string; verify_requested_at: string | null; verified_at: string | null; balance: number; created_at: string;
 };
 export type ProjectT = { id: number; name: string; created_at: string; keys: number; sent: boolean };
-export type Me = { user: User; projects: ProjectT[]; limit: { used: number; max: number }; price: number; require_verify: boolean; telegram_ready: boolean };
+export type Me = { user: User; projects: ProjectT[]; limit: { used: number; max: number; hour: number; used_hour: number; month: number; used_month: number }; price: number; require_verify: boolean; full_limit: number; telegram_ready: boolean; pay: Prov[] };
 export type MStatus = "queued" | "sent" | "delivered" | "read" | "failed";
 export type Msg = {
   id: string; channel: "telegram"; to: string; status: MStatus; price: number; mode: Mode; created_at: string; sent_at: string | null; delivered_at: string | null;
@@ -20,3 +20,6 @@ export type Delivery = { id: string; message_id: string | null; event: string; p
 export type Log = { id: string; key_mask: string; method: string; path: string; status: number; ms: number; error: string; ip: string; request: Record<string, unknown> | null; response: Record<string, unknown> | null; created_at: string };
 export type Ledger = { id: number; kind: "topup" | "admin" | "refund" | "message"; amount: number; balance_after: number; message_id?: string | null; note: string; created_at: string; admin?: string | null };
 export type Ticket = { id: number; topic: string; body: string; ref: string; reply: string; replied_at: string | null; created_at: string };
+export type Prov = "click" | "payme";
+export type Pay = { id: number; provider: Prov; amount: number; status: "pending" | "processing" | "paid" | "cancelled" | "expired" };
+export type Device = { id: string; ip: string; agent: string; created_at: string; current: boolean };

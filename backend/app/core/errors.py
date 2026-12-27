@@ -11,6 +11,7 @@ ERRORS: dict[str, tuple[int, str]] = {
     "not_verified": (403, "Jonli yuborish uchun hisobni tasdiqlang. Test kaliti hozir ham ishlaydi."),
     "blocked": (403, "Hisob vaqtincha toʻxtatilgan. Yordamga yozing."),
     "forbidden": (403, "Bunga ruxsat yoʻq."),
+    "region_blocked": (403, "Xizmat faqat Oʻzbekistonda ochiq. VPN yoqilgan boʻlsa, oʻchirib qayta urinib koʻring."),
     "limit_reached": (403, "Kunlik limit tugadi. Ertaga 00:00 da yangilanadi."),
     "not_found": (404, "Topilmadi."),
     "conflict": (409, "Bunday amal allaqachon bajarilgan."),

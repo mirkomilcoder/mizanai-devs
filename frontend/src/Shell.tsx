@@ -14,7 +14,7 @@ import { anyOpen, menu, toast, type Item } from "./ui/layers";
 export const TG = [["/telegram", "Yuborish"], ["/telegram/tarix", "Tarix"], ["/telegram/statistika", "Statistika"]] as const;
 export const DEV = [["/kalitlar", "API kalitlar", "key"], ["/webhook", "Webhook", "webhook"], ["/loglar", "Loglar", "logs"], ["/hujjatlar", "Hujjatlar", "docs"]] as const;
 export const SOON = [["sms", "SMS", "sms"], ["whatsapp", "WhatsApp", "whatsapp"], ["email", "Email", "email"], ["tolovlar", "Toʻlovlar", "kassa"]] as const;
-export const ADM = [["/admin", "Umumiy", "home"], ["/admin/foydalanuvchilar", "Foydalanuvchilar", "users"], ["/admin/xabarlar", "Xabarlar", "telegram"], ["/admin/murojaatlar", "Murojaatlar", "help"], ["/admin/sozlamalar", "Sozlamalar", "settings"], ["/admin/jurnal", "Jurnal", "history"]] as const;
+export const ADM = [["/admin", "Umumiy", "home"], ["/admin/foydalanuvchilar", "Foydalanuvchilar", "users"], ["/admin/xabarlar", "Xabarlar", "telegram"], ["/admin/tolovlar", "Toʻlovlar", "card"], ["/admin/murojaatlar", "Murojaatlar", "help"], ["/admin/sozlamalar", "Sozlamalar", "settings"], ["/admin/jurnal", "Jurnal", "history"]] as const;
 const TABS = [["/", "Bosh sahifa", "home"], ["/xizmatlar", "Xizmatlar", "grid"], ["/balans", "Balans", "wallet"], ["/profil", "Profil", "user"]] as const;
 const ATABS = [["/admin", "Umumiy", "home"], ["/admin/foydalanuvchilar", "Odamlar", "users"], ["/admin/murojaatlar", "Murojaat", "help"], ["/admin/xabarlar", "Xabarlar", "telegram"]] as const;
 const DATA: Record<string, string> = { "/": "/panel/home", "/telegram/tarix": "/panel/messages?status=&q=", "/telegram/statistika": "/panel/stats?days=7", "/kalitlar": "/panel/keys", "/webhook": "/panel/webhook", "/loglar": "/panel/logs?status=", "/balans": "/panel/ledger?kind=" };
@@ -23,16 +23,16 @@ const DATA: Record<string, string> = { "/": "/panel/home", "/telegram/tarix": "/
 const hover = (to: string) => ({ onPointerEnter: () => { void ROUTES[to]?.load().catch(() => {}); if (DATA[to]) warm(DATA[to]); } });
 
 export const setMode = (mode: Mode) => { if (mode === getState().mode) return; setState({ mode }); toast(mode === "test" ? "Test rejimi yoqildi. Kod haqiqatda ketmaydi." : "Jonli rejim. Kodlar haqiqiy odamlarga ketadi."); };
-export const verifyText = (me: Me) => (me.user.verify === "ok" ? "Tasdiqlangan hisob" : me.user.verify === "pending" ? "Tasdiqlash tekshiruvda" : me.user.verify === "rejected" ? "Tasdiqlash rad etildi" : me.require_verify ? "Hisob tasdiqlanmagan" : "Shaxsiy hisob");
+export const verifyText = (me: Me) => (me.user.verify === "ok" ? "Tasdiqlangan hisob" : me.user.verify === "pending" ? "Tasdiqlash tekshiruvda" : me.user.verify === "rejected" ? "Tasdiqlash rad etildi" : "Hisob tasdiqlanmagan");
 
 export type Need = { id: string; k: "bad" | "wait" | "ok"; t: string; d: string; to: string };
 /** E'tibor kerak ishlar: qo'ng'iroqcha va bosh sahifada bir xil */
 export function useNeeds(): Need[] {
   const me = useMe(), h = useGet<HomeT>("/panel/home").data, t = useGet<Ticket[]>("/panel/tickets").data, out: Need[] = [];
-  if (me.require_verify && me.user.verify === "rejected") out.push({ id: "rej", k: "bad", t: "Tasdiqlash rad etildi", d: me.user.verify_reason || "Maʼlumotni toʻgʻrilab, qayta yuboring.", to: "/profil?b=tasdiq" });
+  if (me.user.verify === "rejected") out.push({ id: "rej", k: "bad", t: "Tasdiqlash rad etildi", d: me.user.verify_reason || "Maʼlumotni toʻgʻrilab, qayta yuboring.", to: "/profil?b=tasdiq" });
   if (h?.failed_today) out.push({ id: `f${new Date().getDate()}-${h.failed_today}`, k: "bad", t: `Bugun ${h.failed_today} ta kod yetmadi`, d: "Sababini tarixda koʻring. Pul yechilmagan.", to: "/telegram/tarix?status=xato" });
   if (h?.webhook_failed) out.push({ id: `w${h.webhook_failed}`, k: "bad", t: `Webhook ${h.webhook_failed} marta yetmadi`, d: "Serveringiz javob bermagan.", to: "/webhook" });
-  if (me.user.verify === "ok" && me.user.balance < me.price * 20) out.push({ id: `b${me.user.balance < me.price}`, k: me.user.balance < me.price ? "bad" : "wait", t: me.user.balance < me.price ? "Balans tugadi" : "Balans kam qoldi", d: `${som(me.user.balance)}. Jonli kodlar toʻxtab qolmasin.`, to: "/balans" });
+  if ((me.user.verify === "ok" || !me.require_verify) && me.user.balance < me.price * 20) out.push({ id: `b${me.user.balance < me.price}`, k: me.user.balance < me.price ? "bad" : "wait", t: me.user.balance < me.price ? "Balans tugadi" : "Balans kam qoldi", d: `${som(me.user.balance)}. Jonli kodlar toʻxtab qolmasin.`, to: "/balans" });
   if (me.limit.max > 0 && me.limit.used >= me.limit.max * 0.8) out.push({ id: `l${me.limit.used >= me.limit.max}`, k: "wait", t: me.limit.used >= me.limit.max ? "Kunlik limit tugadi" : "Kunlik limit tugayapti", d: `${me.limit.used} / ${me.limit.max}. Ertaga 00:00 da yangilanadi.`, to: "/profil?b=limit" });
   for (const x of (t ?? []).filter((x) => x.replied_at && Date.now() - +new Date(x.replied_at) < 7 * 864e5).slice(0, 2)) out.push({ id: `t${x.id}`, k: "ok", t: `Javob keldi: ${x.topic}`, d: x.reply.slice(0, 80), to: "/yordam" });
   return out;

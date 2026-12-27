@@ -122,6 +122,9 @@ async def step_hooks() -> int:
 
 async def step_clean() -> None:
     p = db.pool()
+    from . import payments
+
+    await payments.step_expire()
     await p.execute("DELETE FROM sessions WHERE expires_at<now()")
     await p.execute("DELETE FROM phone_codes WHERE expires_at<now()-interval '1 day'")
     await p.execute("DELETE FROM request_logs WHERE created_at<now()-interval '30 days'", timeout=60)

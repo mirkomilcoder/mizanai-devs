@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from ..core import db
 from ..core.errors import ApiError
 from ..core.security import hash_password, rand
-from ..services import gateway, ledger, messages, settings, sms, worker
+from ..services import gateway, ledger, messages, payments, settings, sms, worker
 from . import deps
 from .deps import Admin
 from .panel import STATUS, P, rows, view
@@ -35,10 +35,11 @@ async def overview(a: Admin) -> dict:
     )
     t = await c.fetchval("SELECT count(*) FROM tickets WHERE replied_at IS NULL")
     q = await c.fetchval("SELECT count(*) FROM messages WHERE status='queued'")
+    topups = await c.fetchval("SELECT COALESCE(sum(amount),0)::bigint FROM payments WHERE status='paid' AND paid_at>=($1::date::timestamp AT TIME ZONE 'Asia/Tashkent')", messages.today())
     top = await c.fetch("SELECT u.id,u.name,u.surname,u.phone,count(*) AS n FROM messages m JOIN users u ON u.id=m.user_id WHERE m.mode='live' AND m.created_at>now()-interval '30 days' GROUP BY u.id ORDER BY n DESC LIMIT 5")
     return {**dict(n), "days": rows(d), "tickets": t, "queue": q, "top": rows(top), "telegram_ready": gateway.ready(),
             "telegram_error": worker.alerts.get("telegram", ""), "telegram_balance": worker.alerts.get("telegram_balance"),
-            "sms_ready": sms.ready(), "sms_error": worker.alerts.get("sms", ""), "sms_balance": worker.alerts.get("sms_balance"), "backup_error": worker.alerts.get("backup", "")}
+            "pay": payments.providers(), "topups": topups, "sms_ready": sms.ready(), "sms_error": worker.alerts.get("sms", ""), "sms_balance": worker.alerts.get("sms_balance"), "backup_error": worker.alerts.get("backup", "")}
 
 
 @r.get("/users")
@@ -63,6 +64,8 @@ async def user(uid: int, a: Admin) -> dict:
     c = db.pool()
     u = await c.fetchrow(
         """SELECT id,phone,phone_verified,name,surname,age,purpose,role,verify,verify_note,verify_reason,verify_requested_at,verified_at,blocked,block_reason,balance,daily_limit,created_at,last_seen_at,
+             CASE WHEN signup_ip='' THEN 0 ELSE (SELECT count(*)-1 FROM users x WHERE x.signup_ip=u.signup_ip) END AS same_ip,
+             CASE WHEN device='' THEN 0 ELSE (SELECT count(*)-1 FROM users x WHERE x.device=u.device) END AS same_device,
              COALESCE((SELECT n FROM daily_usage WHERE user_id=u.id AND day=$2),0) AS used_today FROM users u WHERE id=$1""", uid, messages.today(),
     )
     if u is None:
@@ -70,8 +73,9 @@ async def user(uid: int, a: Admin) -> dict:
     s = await c.fetchrow("SELECT count(*) AS sent, count(*) FILTER (WHERE status='failed') AS bad, COALESCE(sum(price) FILTER (WHERE NOT refunded),0)::bigint AS spent FROM messages WHERE user_id=$1 AND mode='live'", uid)
     lg = await c.fetch("SELECT l.id,l.kind,l.amount,l.balance_after,l.note,l.created_at,a.name AS admin FROM ledger l LEFT JOIN users a ON a.id=l.admin_id WHERE l.user_id=$1 ORDER BY l.id DESC LIMIT 20", uid)
     ms = await c.fetch("SELECT * FROM messages WHERE user_id=$1 ORDER BY created_at DESC LIMIT 10", uid)
+    cfg = await settings.get()
     pr = await c.fetch("SELECT p.id,p.name,p.webhook_url,(SELECT count(*) FROM api_keys WHERE project_id=p.id AND revoked_at IS NULL) AS keys FROM projects p WHERE user_id=$1 ORDER BY id", uid)
-    return {"user": dict(u), "stats": dict(s), "ledger": rows(lg), "messages": [view(m) for m in ms], "projects": rows(pr), "default_limit": (await settings.get())["daily_limit"]}
+    return {"user": dict(u), "stats": dict(s), "ledger": rows(lg), "messages": [view(m) for m in ms], "projects": rows(pr), "default_limit": cfg["daily_limit"], "limits": settings.limits_of(cfg, u["daily_limit"], u["verify"] == "ok")}
 
 
 class MoneyIn(BaseModel):
@@ -196,6 +200,16 @@ async def msgs(a: Admin, status: str = "", q: str = Query("", max_length=40), pa
     return {"items": [{**view(m), "user_id": m["user_id"], "user": f"{m['u_name']} {m['u_surname']}", "project": m["p_name"], "cost_usd": float(m["provider_cost"] or 0)} for m in x[:P]], "more": len(x) > P}
 
 
+@r.get("/payments")
+async def pays(a: Admin, status: str = "", page: int = Query(1, ge=1, le=2000)) -> dict:
+    x = await db.pool().fetch(
+        """SELECT p.id,p.provider,p.amount,p.status,p.txn,p.created_at,p.paid_at,p.user_id,u.name||' '||u.surname AS user, u.phone FROM payments p JOIN users u ON u.id=p.user_id
+           WHERE ($1='' OR ($1='tolandi' AND status='paid') OR ($1='kutilmoqda' AND status IN ('pending','processing')) OR ($1='bekor' AND status IN ('cancelled','expired')))
+           ORDER BY p.id DESC LIMIT $2 OFFSET $3""", status, P + 1, (page - 1) * P,
+    )
+    return {"items": rows(x[:P]), "more": len(x) > P}
+
+
 @r.get("/tickets")
 async def tickets(a: Admin, open: bool = True) -> list[dict]:
     return rows(await db.pool().fetch(
@@ -219,10 +233,14 @@ async def reply(tid: int, b: ReplyIn, a: Admin, q: Request) -> dict:
 
 class SetIn(BaseModel):
     price_telegram: int = Field(ge=0, le=100_000)
+    basic_daily: int = Field(ge=0, le=1000)
+    hourly_limit: int = Field(ge=0, le=1_000_000)
     daily_limit: int = Field(ge=0, le=1_000_000)
+    monthly_limit: int = Field(ge=0, le=30_000_000)
     welcome_bonus: int = Field(ge=0, le=1_000_000)
     require_verify: bool
     signup_open: bool
+    only_uz: bool
 
 
 @r.get("/settings")
@@ -232,6 +250,8 @@ async def sget(a: Admin) -> dict:
 
 @r.put("/settings")
 async def sput(b: SetIn, a: Admin, q: Request) -> dict:
+    if not b.hourly_limit <= b.daily_limit <= b.monthly_limit:
+        raise ApiError("body_invalid", "Soatlik limit kunlikdan, kunlik oylikdan katta boʻlmasin.", field="daily_limit")
     old, new = await settings.get(), b.model_dump()
     async with db.pool().acquire() as c, c.transaction():
         await settings.put(c, new)

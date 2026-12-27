@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import datetime as dt
 import hashlib
 import hmac
 import json
@@ -6,13 +8,15 @@ import time
 
 import httpx
 import pytest
+from starlette.requests import Request
 
 from app.api import deps
 from app.core import db, limits
 from app.core.config import config
 from app.core.security import norm_any, norm_phone
 from app.main import bootstrap
-from app.services import backup, hooks, reqlog, sms, worker
+from app.services import backup, hooks, payments, reqlog, settings, sms, worker
+from app.services.messages import TZ
 
 from .conftest import bal, boss, client, make, until
 
@@ -95,9 +99,13 @@ async def test_balance_never_negative(tg):
     assert await bal(u.id) == 20
 
 
-async def test_guards(tg):
+async def test_guards(tg, monkeypatch):
     u = await make(tg, verified=False)
-    assert (await send(u)).json()["error"] == "not_verified"
+    settings.drop()
+    with monkeypatch.context() as x:
+        x.setitem(settings.DEFAULTS, "require_verify", True)
+        assert (await send(u)).json()["error"] == "not_verified"
+    settings.drop()
     assert (await send(u, "mz_live_yoq")).status_code == 401
     assert (await send(u, to="123")).json()["error"] == "phone_invalid"
     assert (await send(u, code="12a4")).json()["error"] == "code_invalid"
@@ -332,3 +340,190 @@ async def test_telegram_abroad_sms_not(tg, request):
     with pytest.raises(sms.SmsError):
         await sms.send("+79991234567", "123456", "signup")
     assert len(devsms.sent) == n
+
+
+@pytest.fixture
+def pay(monkeypatch):
+    for k, v in {"payme_merchant_id": "m1", "payme_key": "pk", "click_service_id": "77", "click_merchant_id": "88", "click_secret_key": "ck"}.items():
+        monkeypatch.setattr(config(), k, v)
+
+
+async def rpc(method, key="pk", **params):
+    async with client() as c:
+        return (await c.post("/hooks/payme", json={"id": 5, "method": method, "params": params}, headers={"authorization": "Basic " + base64.b64encode(f"Paycom:{key}".encode()).decode()})).json()
+
+
+async def invoice(u, provider, amount=50_000):
+    r = await u.c.post("/api/panel/payments", json={"provider": provider, "amount": amount})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def test_payme(tg, pay):
+    u = await make(tg, balance=0)
+    i = await invoice(u, "payme")
+    assert f"ac.invoice={i['id']};a=5000000" in base64.b64decode(i["url"].rsplit("/", 1)[1]).decode()
+    acc, t = {"invoice": str(i["id"])}, int(time.time() * 1000)
+    assert (await rpc("CheckPerformTransaction", key="x", amount=5_000_000, account=acc))["error"]["code"] == -32504
+    assert (await rpc("CheckPerformTransaction", amount=5_000_001, account=acc))["error"]["code"] == -31001
+    assert (await rpc("CheckPerformTransaction", amount=5_000_000, account={"invoice": "1"}))["error"]["code"] == -31050
+    assert (await rpc("CheckPerformTransaction", amount=5_000_000, account=acc))["result"] == {"allow": True}
+    new = {"id": f"t{i['id']}", "time": t, "amount": 5_000_000, "account": acc}
+    a = await rpc("CreateTransaction", **new)
+    assert a["result"] == {"create_time": t, "transaction": str(i["id"]), "state": 1} and a == await rpc("CreateTransaction", **new)
+    assert (await rpc("CreateTransaction", **{**new, "id": "boshqa"}))["error"]["code"] == -31051
+    assert await bal(u.id) == 0
+    done = await asyncio.gather(*(rpc("PerformTransaction", id=new["id"]) for _ in range(5)))  # takror so'rov
+    assert all(d == done[0] and d["result"]["state"] == 2 for d in done) and await bal(u.id) == 50_000
+    assert (await u.c.get(f"/api/panel/payments/{i['id']}")).json()["status"] == "paid"
+    assert [x["account"]["invoice"] for x in (await rpc("GetStatement", **{"from": t, "to": t}))["result"]["transactions"]] == [str(i["id"])]
+    c = await rpc("CancelTransaction", id=new["id"], reason=5)
+    assert c["result"]["state"] == -2 and c == await rpc("CancelTransaction", id=new["id"], reason=5) and await bal(u.id) == 0
+    assert (await rpc("CheckTransaction", id=new["id"]))["result"]["reason"] == 5
+    assert (await rpc("PerformTransaction", id=new["id"]))["error"]["code"] == -31008
+    assert (await rpc("CheckTransaction", id="yoq"))["error"]["code"] == -31003
+
+
+async def test_payme_spent_money_not_returned(tg, pay):
+    u = await make(tg, balance=0)
+    i = await invoice(u, "payme")
+    await rpc("CreateTransaction", id=f"s{i['id']}", time=int(time.time() * 1000), amount=5_000_000, account={"invoice": str(i["id"])})
+    await rpc("PerformTransaction", id=f"s{i['id']}")
+    assert (await send(u)).status_code == 202
+    assert (await rpc("CancelTransaction", id=f"s{i['id']}", reason=5))["error"]["code"] == -31007
+    assert await bal(u.id) == 50_000 - 160
+
+
+async def click_call(step, i, trans, secret="ck", amount="50000.00", error="0", prep=None):
+    f = {"click_trans_id": trans, "service_id": "77", "click_paydoc_id": "1", "merchant_trans_id": str(i["id"]), "amount": amount, "action": "1" if step == "complete" else "0", "error": error, "error_note": "", "sign_time": "2026-12-27 12:00:00"}
+    if step == "complete":
+        f["merchant_prepare_id"] = str(prep or i["id"])
+    f["sign_string"] = hashlib.md5((trans + "77" + secret + f["merchant_trans_id"] + f.get("merchant_prepare_id", "") + amount + f["action"] + f["sign_time"]).encode()).hexdigest()
+    async with client() as c:
+        return (await c.post(f"/hooks/click/{step}", data=f)).json()
+
+
+async def test_click(tg, pay):
+    u = await make(tg, balance=0)
+    i = await invoice(u, "click")
+    assert f"transaction_param={i['id']}" in i["url"] and "amount=50000.00" in i["url"]
+    assert (await click_call("prepare", i, "c1", secret="x"))["error"] == -1
+    assert (await click_call("prepare", i, "c1", amount="1.00"))["error"] == -2
+    assert (await click_call("prepare", {"id": 5}, "c1"))["error"] == -5
+    assert (await click_call("complete", i, "c1"))["error"] == -6
+    assert (await click_call("prepare", i, "c1"))["merchant_prepare_id"] == i["id"]
+    assert (await click_call("prepare", i, "c2"))["error"] == 0  # qayta urinish
+    assert (await click_call("complete", i, "c1"))["error"] == -6 and await bal(u.id) == 0
+    r = await asyncio.gather(*(click_call("complete", i, "c2") for _ in range(4)))
+    assert sorted(x["error"] for x in r) == [-4, -4, -4, 0] and await bal(u.id) == 50_000
+    j = await invoice(u, "click")
+    await click_call("prepare", j, "c3")
+    assert (await click_call("complete", j, "c3", error="-5017"))["error"] == -9 and await bal(u.id) == 50_000
+    assert (await click_call("complete", j, "c3"))["error"] == -9 and await bal(u.id) == 50_000
+
+
+async def test_pay_guards(tg, pay):
+    u, v = await make(tg, balance=0), await make(tg, balance=0)
+    for body in ({"provider": "payme", "amount": 9_999}, {"provider": "payme", "amount": 10_000_001}, {"provider": "alif", "amount": 50_000}):
+        assert (await u.c.post("/api/panel/payments", json=body)).status_code == 400
+    i = await invoice(u, "payme")
+    assert (await v.c.get(f"/api/panel/payments/{i['id']}")).status_code == 404
+    await db.pool().execute("UPDATE payments SET created_at=now()-interval '2 days' WHERE id=$1", i["id"])
+    assert (await rpc("CheckPerformTransaction", amount=5_000_000, account={"invoice": str(i["id"])}))["error"]["code"] == -31052
+    await payments.step_expire()
+    assert (await u.c.get(f"/api/panel/payments/{i['id']}")).json()["status"] == "expired"
+    assert (await (await boss()).get("/api/admin/payments?status=bekor")).json()["items"][0]["id"] == i["id"]
+    assert (await u.c.get("/api/admin/payments")).status_code == 403
+
+
+async def test_hour_and_month_limits(tg):
+    u = await make(tg)
+    cfg = {"hourly_limit": 50, "daily_limit": 100, "monthly_limit": 2000}
+    assert settings.limits_of(cfg, None) == {"hour": 50, "day": 100, "month": 2000}
+    assert settings.limits_of(cfg, 5000) == {"hour": 2500, "day": 5000, "month": 100_000}
+    assert settings.limits_of(cfg, 0)["hour"] == 0
+    await db.pool().execute("UPDATE users SET daily_limit=4 WHERE id=$1", u.id)  # soatiga 2, oyiga 80
+    assert [(await send(u, to=f"+99890111223{i}")).status_code for i in range(3)] == [202, 202, 403]
+    r = await send(u, to="+998901112239")
+    assert r.json()["error"] == "limit_reached" and "Soatlik" in r.json()["message"] and int(r.headers["retry-after"]) <= 3600
+    await db.pool().execute("UPDATE daily_usage SET hour=-1, n=1 WHERE user_id=$1", u.id)  # keyingi soat
+    first = dt.datetime.now(TZ).date().replace(day=1)
+    await db.pool().execute("INSERT INTO daily_usage (user_id,day,n) VALUES ($1,$2,90) ON CONFLICT (user_id,day) DO UPDATE SET n=90", u.id, first if first != dt.datetime.now(TZ).date() else first + dt.timedelta(days=1))
+    assert "Oylik" in (await send(u, to="+998901112238")).json()["message"]
+    me = (await u.c.get("/api/panel/me")).json()["limit"]
+    assert (me["max"], me["hour"], me["month"]) == (4, 2, 80) and me["used_month"] >= 90
+    assert await bal(u.id) == 10_000 - 2 * 160  # rad etilganlari uchun pul yechilmadi
+
+
+@pytest.mark.parametrize("peer,xff,cf,out", [
+    ("172.18.0.2", "5.5.5.5, 84.54.70.9", "", "84.54.70.9"),               # odam o'zi yozgan 5.5.5.5 o'tmaydi
+    ("172.18.0.2", "5.5.5.5, 84.54.70.9, 162.158.1.1", "84.54.70.9", "84.54.70.9"),  # Cloudflare orqali
+    ("172.18.0.2", "84.54.70.9", "1.1.1.1", "84.54.70.9"),                 # Cloudflare'siz kelgan soxta sarlavha
+    ("172.18.0.2", "84.54.70.9, 162.158.1.1, 10.0.0.4", "84.54.70.9", "84.54.70.9"),
+    ("172.18.0.2", "10.0.0.4", "84.54.70.9", "84.54.70.9"),
+    ("172.18.0.2", "2a02:4780:1:2:3:4:5:6", "", "2a02:4780:1:2::/64"),
+])
+def test_client_ip(monkeypatch, peer, xff, cf, out):
+    monkeypatch.setattr(config(), "trusted_proxies", 1)
+    h = [(b"x-forwarded-for", xff.encode()), (b"cf-connecting-ip", cf.encode())]
+    assert deps.ip_of(Request({"type": "http", "headers": h, "client": (peer, 1)})) == out
+
+
+async def test_devices_and_same_ip(tg):
+    u = await make(tg)
+    cs = [client() for _ in range(12)]
+    for i, c in enumerate(cs):
+        limits.reset()
+        assert (await c.post("/api/auth/login", json={"phone": u.phone, "password": "parol1234"})).status_code == 200, i
+    deps.forget()
+    assert len((await cs[-1].get("/api/panel/me/sessions")).json()) == 10 and (await cs[0].get("/api/panel/me")).status_code == 401
+    assert (await cs[-1].post("/api/panel/me/sessions/close")).status_code == 200
+    assert (await cs[-2].get("/api/panel/me")).status_code == 401
+    assert [x["current"] for x in (await cs[-1].get("/api/panel/me/sessions")).json()] == [True]
+    assert (await (await boss()).get(f"/api/admin/users/{u.id}")).json()["user"]["same_ip"] >= 1
+
+
+async def test_password_guessing(tg):
+    u = await make(tg)
+    r = [(await client().post("/api/auth/login", json={"phone": u.phone, "password": f"xato{i}abcd"})).status_code for i in range(10)]
+    assert r[:8] == [400] * 8 and r[8:] == [429] * 2
+
+
+async def test_unverified_and_multi_accounts(tg):
+    a = await make(tg, verified=False)
+    cfg = await settings.get()
+    assert settings.limits_of(cfg, None, False) == {"hour": 5, "day": 10, "month": 50}
+    r = [(await send(a, to=f"+9989022233{i:02}")).status_code for i in range(6)]
+    assert r == [202] * 5 + [403]
+    b, c = await make(tg, verified=False), await make(tg, verified=False)  # shu odamning boshqa hisoblari
+    dev = await db.pool().fetchval("SELECT device FROM users WHERE id=$1", a.id)
+    assert len(dev) == 32 and dev != await db.pool().fetchval("SELECT device FROM users WHERE id=$1", b.id)
+    await db.pool().execute("UPDATE users SET device=$1 WHERE id=ANY($2)", dev, [b.id, c.id])
+    assert [(await send(b, to=f"+9989022244{i:02}")).status_code for i in range(5)] == [202] * 5
+    limits.reset()
+    r = await send(c, to="+998902225500")
+    assert r.status_code == 403 and "umumiy limit" in r.json()["message"] and await bal(c.id) == 10_000
+    adm = await boss()
+    assert (await adm.get(f"/api/admin/users/{c.id}")).json()["user"]["same_device"] == 2
+    await adm.post(f"/api/admin/users/{c.id}/verify", json={"ok": True})  # tasdiqlangach o'z limiti ochiladi
+    assert (await send(c, to="+998902225500")).status_code == 202
+
+
+async def test_only_uzbekistan(tg, monkeypatch):
+    settings.drop()
+    monkeypatch.setattr(config(), "trusted_proxies", 1)
+    c, uz, us = client(), {"x-forwarded-for": "84.54.70.9"}, {"x-forwarded-for": "8.8.8.8"}
+    assert (await c.get("/api/auth/config", headers=uz)).status_code == 200
+    r = await c.get("/api/auth/config", headers=us)
+    assert r.status_code == 403 and r.json()["error"] == "region_blocked"
+    r = await c.get("/balans", headers=us)
+    assert r.status_code == 403 and "faqat Oʻzbekistonda" in r.text and r.headers["cache-control"] == "no-store"
+    assert (await c.get("/health", headers=us)).status_code == 200  # hosting tekshiruvi
+    assert (await c.get("/api/v1/balance", headers=us)).status_code == 401  # mijoz serveri chet elda bo'lishi mumkin
+    # davlatni sarlavhada o'zi yozib o'tib bo'lmaydi, chindan Cloudflare'dan kelsa ishonamiz
+    assert (await c.get("/api/auth/config", headers={**us, "cf-ipcountry": "UZ", "cf-connecting-ip": "84.54.70.9"})).status_code == 403
+    cf = {"x-forwarded-for": "8.8.8.8, 162.158.1.1", "cf-connecting-ip": "8.8.8.8"}
+    assert (await c.get("/api/auth/config", headers={**cf, "cf-ipcountry": "UZ"})).status_code == 200
+    assert (await c.get("/api/auth/config", headers={**cf, "cf-ipcountry": "US"})).status_code == 403
+    monkeypatch.setattr(config(), "geo_off", True)
+    assert (await c.get("/api/auth/config", headers=us)).status_code == 200

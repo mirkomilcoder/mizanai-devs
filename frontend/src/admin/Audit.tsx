@@ -5,7 +5,7 @@ import { More } from "../screens/Telegram";
 import { Empty, Fail, Head, Plane, Wait } from "../ui/kit";
 import type { Aud } from "./types";
 
-const SET: Record<string, string> = { price_telegram: "narx", daily_limit: "limit", welcome_bonus: "sovgʻa", require_verify: "tasdiqlash", signup_open: "hisob ochish" }, val = (v: unknown) => (v === true ? "yoqilgan" : v === false ? "oʻchirilgan" : num(Number(v)));
+const SET: Record<string, string> = { price_telegram: "narx", basic_daily: "tasdiqlanmagan limit", hourly_limit: "soatlik limit", daily_limit: "kunlik limit", monthly_limit: "oylik limit", welcome_bonus: "sovgʻa", require_verify: "tasdiqlash", signup_open: "hisob ochish", only_uz: "faqat Oʻzbekiston" }, val = (v: unknown) => (v === true ? "yoqilgan" : v === false ? "oʻchirilgan" : num(Number(v)));
 const text = ({ action: a, data: d }: Aud): string => { const n = Number(d.amount ?? 0), why = d.reason ? `: ${d.reason}` : ""; switch (a) {
   case "balance": return `${n > 0 ? "Pul qoʻshdi" : "Pul ayirdi"}: ${som(Math.abs(n))}. ${d.note ?? ""}`; case "verify": return "Hisobni tasdiqladi"; case "reject": return `Rad etdi${why}`; case "block": return `Blokladi${why}`; case "unblock": return "Blokdan chiqardi"; case "limit": return `Kunlik limit: ${d.daily_limit == null ? "umumiy" : num(Number(d.daily_limit))}`;
   case "role": return d.role === "admin" ? "Admin qildi" : "Admin huquqini oldi"; case "password": return "Vaqtinchalik parol berdi"; case "reply": return "Murojaatga javob berdi"; case "settings": return "Sozlama: " + (Object.entries(d).map(([k, v]) => `${SET[k] ?? k} ${val((v as unknown[])[0])} → ${val((v as unknown[])[1])}`).join(", ") || "oʻzgarishsiz"); default: return a; } };

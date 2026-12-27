@@ -1,11 +1,14 @@
 """Dasturchilar uchun ochiq API: /api/v1. Shakli o'zgarmaydi, yangi maydon qo'shiladi xolos."""
 
+import json
+from urllib.parse import parse_qsl
+
 from fastapi import APIRouter, Header, Request, Response
 from pydantic import BaseModel, ConfigDict
 
 from ..core import db
 from ..core.errors import ApiError
-from ..services import gateway, messages
+from ..services import gateway, messages, payments
 from .deps import Key
 
 r = APIRouter(prefix="/api/v1", tags=["API"])
@@ -52,3 +55,29 @@ async def gateway_report(q: Request) -> dict:
         raise ApiError("forbidden")
     await messages.report(await q.json())
     return {"ok": True}
+
+
+@hooks.post("/hooks/payme")
+async def payme(q: Request) -> dict:
+    raw = await q.body()
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        body = None
+    if not payments.payme_authorized(q.headers.get("authorization", "")):
+        return payments.payme_error(body.get("id") if isinstance(body, dict) else None, -32504)
+    return await payments.payme(body)
+
+
+async def _click(q: Request, complete: bool) -> dict:
+    return await payments.click(dict(parse_qsl((await q.body()).decode("utf-8", "replace"), keep_blank_values=True)), complete)
+
+
+@hooks.post("/hooks/click/prepare")
+async def click_prepare(q: Request) -> dict:
+    return await _click(q, False)
+
+
+@hooks.post("/hooks/click/complete")
+async def click_complete(q: Request) -> dict:
+    return await _click(q, True)

@@ -16,6 +16,14 @@ class Config(BaseSettings):
     # DevSMS: faqat bizning hisoblarni tasdiqlash uchun (hisob ochish, parolni tiklash)
     devsms_token: str = ""
     devsms_url: str = "https://devsms.uz/api"
+    # To'lovlar: kaliti kiritilgani panelda o'zi yoqiladi
+    geo_off: bool = False  # favqulodda: davlat cheklovini hosting oʻzgaruvchisidan oʻchirish
+    payme_merchant_id: str = ""
+    payme_key: str = ""
+    payme_test: bool = False
+    click_service_id: str = ""
+    click_merchant_id: str = ""
+    click_secret_key: str = ""
     # Birinchi admin: ishga tushganda yaratiladi yoki shu raqamga admin huquqi beriladi
     admin_phone: str = ""
     admin_password: str = ""

@@ -19,6 +19,7 @@ export async function call<T = unknown>(method: string, path: string, body?: unk
   } catch { throw OFFLINE(); }
   const j = await r.json().catch(() => null);
   if (r.ok) return j as T;
+  if (j?.error === "region_blocked" && Date.now() - Number(sessionStorage.getItem("dv.geo") || 0) > 10000) { sessionStorage.setItem("dv.geo", String(Date.now())); location.reload(); } // server "faqat Oʻzbekiston" sahifasini beradi
   if (r.status === 401 && getState().auth === "in") { cache.clear(); setState({ auth: "out", me: null }); }
   throw new ApiErr(j?.error ?? "server_error", j?.message ?? "Server javob bermadi. Birozdan keyin qayta urinib koʻring.", r.status, j?.field ?? "", Number(r.headers.get("retry-after") || 0));
 }

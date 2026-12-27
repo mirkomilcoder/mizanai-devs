@@ -10,6 +10,7 @@ from .errors import ApiError
 
 log = logging.getLogger("limits")
 _redis: aioredis.Redis | None = None
+_swept = 0.0
 _mem: dict[str, tuple[int, float]] = {}
 
 
@@ -36,8 +37,12 @@ def _mem_hit(key: str, window: int) -> tuple[int, int]:
     if end <= now:
         n, end = 0, now + window
     _mem[key] = (n + 1, end)
-    if len(_mem) > 50_000:
+    global _swept
+    if len(_mem) > 50_000 and now - _swept > 10:  # har so'rovda emas: hujum paytida ham tez qoladi
+        _swept = now
         for k in [k for k, (_, e) in _mem.items() if e <= now]:
+            del _mem[k]
+        for k in list(_mem)[: max(0, len(_mem) - 200_000)]:
             del _mem[k]
     return n + 1, max(1, int(end - now))
 

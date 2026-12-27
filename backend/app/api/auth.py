@@ -73,6 +73,7 @@ async def send_code(b: CodeIn, q: Request) -> dict:
         raise ApiError("not_found", "Bu raqam bilan hisob yoʻq.", field="phone")
     await hit(f"code:m:{ph}", 1, 55, message="Kod yuborildi. Yangisini bir daqiqadan keyin soʻrang.")
     await hit(f"code:d:{ph}", 6, 86400, message="Bugun juda koʻp kod soʻraldi. Ertaga urinib koʻring.")
+    await hit("code:all:d", 2000, 86400)
     await hit("code:all", 300, 3600)  # begona raqamlarga yog'dirib pulimizni kuydirmasin
     code, cid = new_code(), new_id("cd")
     try:
@@ -143,14 +144,15 @@ async def signup(b: SignupIn, q: Request, resp: Response) -> dict:
     if not await signup_open():
         raise ApiError("forbidden", "Hozircha yangi hisob ochish yopiq.")
     await hit(f"signup:{deps.ip_of(q)}", 10, 3600)
+    await hit(f"signup:d:{deps.ip_of(q)}", 30, 86400)  # mobil operatorda koʻp odam bitta IP da boʻladi, shuning uchun juda tor emas
     h = await hash_password(b.password)
     try:
         async with db.pool().acquire() as c, c.transaction():
             if codes_on():
                 await use_code(c, b.code_id, ph, "signup")
             uid = await c.fetchval(
-                """INSERT INTO users (phone,phone_verified,password_hash,name,surname,age,purpose) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id""",
-                ph, codes_on(), h, name, surname, b.age, b.purpose.strip(),
+                """INSERT INTO users (phone,phone_verified,password_hash,name,surname,age,purpose,signup_ip,device) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id""",
+                ph, codes_on(), h, name, surname, b.age, b.purpose.strip(), deps.ip_of(q), deps.device_of(q, resp),
             )
             await c.execute("INSERT INTO projects (user_id,name,webhook_secret) VALUES ($1,'Birinchi loyiha',$2)", uid, "whsec_" + rand(32))
     except asyncpg.UniqueViolationError as e:

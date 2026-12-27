@@ -7,7 +7,9 @@ Tasdiqlash kodi yuborish xizmati: devs.mizanai.uz. MIZAN (restoran tizimi) dan a
 - **Raqamlar:** Telegram kodi istalgan davlatga ketadi. SMS (hozir hisob ochish, keyin mijozlar uchun ham) va hisobning oʻzi faqat Oʻzbekiston raqamiga.
 - Hisob: faqat telefon raqami va parol. Hisob ochish va parolni tiklash kodi **DevSMS** orqali SMS boʻlib boradi (tayyor shablon 3 va 2).
 - **Mijozlar uchun SMS ochilganda tayyor shablonlar SHART.** SMS faqat operator tasdiqlagan shablon bilan ketadi: 4 ta tayyor shablon (amaliyotni tasdiqlash, parolni tiklash, roʻyxatdan oʻtish, tizimga kirish), mijoz faqat xizmat nomi va kodni beradi. Shablonsiz erkin matn yuborilmasin: u reklama hisoblanadi va ancha qimmat (2026-yil: xizmat SMS 214, reklama 428 soʻm). Mijoz oʻz shablonini yaratsa, 250 000 soʻm.
-- Bitta Telegram kodi 160 soʻm (admin panelda oʻzgaradi). Yetmasa pul qaytadi. Balansni admin toʻldiradi; keyin Click, Payme, Alif.
+- **Sayt va panel faqat Oʻzbekistondan** ochiladi (`only_uz`). `/api/v1`, `/hooks` ochiq: mijoz serveri chet elda boʻlishi mumkin. Aniqlash buzilsa: `GEO_OFF=true`.
+- **Limitlar** (jonli kod): tasdiqlanmagan 5/soat, 10/kun, 50/oy va bitta qurilmadagi tasdiqlanmagan hisoblar shu limitni boʻlishadi (bitta IP da 5 barobar); tasdiqlangan 50/100/2000. Admin oʻzgartiradi. Mijozlar uchun SMS va WhatsApp ochilganda ham alohida limit bilan ochilsin.
+- Bitta Telegram kodi 160 soʻm (admin panelda oʻzgaradi). Yetmasa pul qaytadi. Balansni admin toʻldiradi; Click va Payme kodi tayyor, kalit kiritilsa yoqiladi; Alif keyin (API hujjati shartnoma bilan keladi).
 - Hisobni tasdiqlash hozir: foydalanuvchi izoh yozadi, admin tasdiqlaydi. Keyin: OneID yoki pasport rasmi va yuz videosi.
 - Tezlik va telefondagi koʻrinish birinchi oʻrinda. Dizayn tasdiqlangan: `frontend/src/brand` va logotip qayta chizilmaydi.
 

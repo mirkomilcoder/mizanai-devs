@@ -75,3 +75,8 @@
   .p-link .link::before,p .link::before{inset:-.375rem 0}
   .btn,.chip,.tab,.nav-si,.li-go{touch-action:manipulation}
 }
+/* toʻlov logolari oʻz nisbatida: rasm eniga ham, boʻyiga ham siqilmaydi */
+.c-later .prov>:is(img,svg),.c-via .radio .prov>:is(img,svg){width:70%;height:1.625rem;max-width:5.5rem;max-height:none;object-fit:contain}
+.c-other{justify-self:center;margin-top:.25rem}
+.d-lims{display:flex;gap:2rem;margin-top:1.25rem}.d-lims span{display:block;font:var(--t-caption);color:var(--c-ink-2)}.d-lims b{font:var(--t-strong);font-variant-numeric:tabular-nums}
+.d-dev .li{padding-inline:0}
