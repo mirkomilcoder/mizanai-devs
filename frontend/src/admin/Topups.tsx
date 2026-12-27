@@ -5,6 +5,7 @@ import { go, setQ } from "../lib/router";
 import type { Paged } from "../lib/types";
 import { Area, B, CloseBtn, Drawer, Empty, Fail, Notice, Wait } from "../ui/kit";
 import { confirm, toast } from "../ui/layers";
+import { Pdf } from "./FileView";
 import type { Topup } from "./types";
 
 function One({ t, onClose, reload }: { t: Topup; onClose: () => void; reload: () => unknown }) {
@@ -18,7 +19,7 @@ function One({ t, onClose, reload }: { t: Topup; onClose: () => void; reload: ()
     {t.status === "rejected" && <Notice k="is-bad" ic="alert" title={`Rad etgan: ${t.admin}`}>{t.reason}</Notice>}{t.status === "approved" && <Notice k="is-ok" ic="check" title={`Tasdiqlagan: ${t.admin}`}>{t.decided_at && when(t.decided_at)}</Notice>}
     {no && <Area label="Rad etish sababi" rows={3} max={300} value={v} err={e} focus ph="Masalan: kartaga pul tushmagan" onChange={(x) => { setV(x); setE(""); }} />}{!no && e && <p className="field-e" role="alert">{e}</p>}
     <dl className="kv"><dt>Pul oʻtkazgan</dt><dd>{t.payer}</dd><dt>Telegram</dt><dd><a className="link" href={`https://t.me/${t.telegram}`} target="_blank" rel="noopener noreferrer">@{t.telegram}</a></dd><dt>Telefon</dt><dd><a className="link num" href={`tel:${t.phone}`}>{phone(t.phone)}</a></dd><dt>Hisob</dt><dd><button type="button" className="link" onClick={() => go(`/admin/foydalanuvchilar?id=${t.user_id}`)}>{t.user}</button></dd><dt>Hozirgi balans</dt><dd>{som(t.balance)}</dd>{t.ip && <><dt>IP</dt><dd className="num">{t.ip}</dd></>}</dl>
-    {bad ? <p className="t-2">Chek rasmi ochilmadi.</p> : <a className="tp-img" href={src} target="_blank" rel="noopener" aria-label="Chekni katta ochish"><img src={src} alt={`Chek, ${som(t.amount)}`} onError={() => setBad(true)} /></a>}</Drawer>;
+    {t.pdf ? <Pdf src={src.slice(4)} /> : bad ? <p className="t-2">Chek rasmi ochilmadi.</p> : <a className="tp-img" href={src} target="_blank" rel="noopener" aria-label="Chekni katta ochish"><img src={src} alt={`Chek, ${som(t.amount)}`} onError={() => setBad(true)} /></a>}</Drawer>;
 }
 
 export function Topups({ st, page }: { st: "pending" | "approved" | "rejected"; page: number }) {

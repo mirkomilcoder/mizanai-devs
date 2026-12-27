@@ -4,6 +4,7 @@ import base64
 import datetime as dt
 import hashlib
 import re
+from urllib.parse import unquote
 
 import asyncpg
 from fastapi import APIRouter, Header, Query, Request
@@ -13,7 +14,7 @@ from ..core import db
 from ..core.errors import ApiError
 from ..core.limits import hit
 from ..core.security import check_password, hash_password, new_id, new_key, rand, sha
-from ..services import gateway, hooks, messages, payments, settings
+from ..services import files, gateway, hooks, messages, payments, settings
 from . import deps
 from .auth import good_password
 from .deps import Me, Mode, Project
@@ -30,7 +31,7 @@ def rows(x) -> list[dict]:
 async def me(u: Me) -> dict:
     p, cfg = db.pool(), await settings.get()
     x = await p.fetchrow(
-        """SELECT id,phone,phone_verified,name,surname,age,purpose,role,verify,verify_reason,verify_requested_at,verified_at,balance,daily_limit,created_at,
+        """SELECT id,phone,phone_verified,name,surname,age,purpose,role,verify,verify_reason,verify_requested_at,verified_at,kind,kind_ask,org,stir,balance,daily_limit,created_at,
              COALESCE((SELECT n FROM daily_usage WHERE user_id=u.id AND day=$2),0) AS used,
              COALESCE((SELECT hour_n FROM daily_usage WHERE user_id=u.id AND day=$2 AND hour=$3),0) AS used_hour,
              COALESCE((SELECT sum(n) FROM daily_usage WHERE user_id=u.id AND day>=date_trunc('month',$2::date)),0)::int AS used_month FROM users u WHERE id=$1""", u["user_id"], messages.today(), dt.datetime.now(messages.TZ).hour,
@@ -44,7 +45,8 @@ async def me(u: Me) -> dict:
     own = d.pop("daily_limit")
     lim = settings.limits_of(cfg, own, d["verify"] == "ok")
     return {"user": d, "projects": rows(pr), "limit": {"used": d.pop("used"), "max": lim["day"], "hour": lim["hour"], "used_hour": d.pop("used_hour"), "month": lim["month"], "used_month": d.pop("used_month")},
-            "price": cfg["price_telegram"], "require_verify": cfg["require_verify"], "full_limit": cfg["daily_limit"], "own_limit": own is not None, "levels": [settings.limits_of(cfg, None, x) for x in (False, True)], "telegram_ready": gateway.ready(), "pay": payments.providers(), "card": {"number": cfg["pay_card"], "name": cfg["pay_card_name"]} if cfg["pay_card"] else None,
+            "price": cfg["price_telegram"], "require_verify": cfg["require_verify"], "full_limit": cfg["daily_limit"], "own_limit": own is not None, "project_max": settings.projects_of(cfg, d["verify"] == "ok", d["kind"]),
+            "levels": [{**settings.limits_of(cfg, None, i > 0), "projects": settings.projects_of(cfg, i > 0, k)} for i, k in enumerate(("basic", "person", "yatt", "mchj"))], "telegram_ready": gateway.ready(), "pay": payments.providers(), "card": {"number": cfg["pay_card"], "name": cfg["pay_card_name"]} if cfg["pay_card"] else None,
             "topup": dict(top) if top else None}
 
 
@@ -94,15 +96,30 @@ async def sessions_close(u: Me) -> dict:
 
 class VerIn(BaseModel):
     note: str = Field(min_length=5, max_length=600)
+    kind: str = Field("person", pattern="^(person|yatt|mchj)$")
+    org: str = Field("", max_length=120)
+    stir: str = Field("", max_length=20)
+    files: list[str] = Field([], max_length=files.PER_TICKET)
 
 
 @r.post("/me/verify")
 async def verify(b: VerIn, u: Me) -> dict:
-    if not await db.pool().fetchval(
-        """UPDATE users SET verify='pending', verify_note=$2, verify_reason='', verify_requested_at=now()
-           WHERE id=$1 AND verify IN ('none','rejected') RETURNING true""", u["user_id"], b.note.strip(),
-    ):
-        raise ApiError("conflict", "Soʻrov allaqachon yuborilgan.")
+    """Birinchi tasdiqlash yoki turini oshirish (shaxs -> YATT -> MChJ). Tasdiqlangan hisob kutish paytida ham ishlayveradi."""
+    org, stir = b.org.strip(), re.sub(r"\D", "", b.stir)
+    if b.kind != "person":
+        if len(org) < 3:
+            raise ApiError("body_invalid", "Guvohnomadagi toʻliq nomni yozing.", field="org")
+        if len(stir) not in ((9,) if b.kind == "mchj" else (9, 14)):
+            raise ApiError("body_invalid", "STIR 9 ta raqam boʻladi." if b.kind == "mchj" else "STIR (9 ta raqam) yoki JSHSHIR (14 ta raqam) yozing.", field="stir")
+        if not b.files:
+            raise ApiError("body_invalid", "Guvohnoma rasmini yoki PDF ini biriktiring.", field="files")
+    async with db.pool().acquire() as c, c.transaction():
+        if not await c.fetchval(
+            """UPDATE users SET verify=CASE WHEN verify='ok' THEN 'ok' ELSE 'pending' END, verify_note=$2, verify_reason='', verify_requested_at=now(), kind_ask=$3, org=$4, stir=$5
+               WHERE id=$1 AND kind_ask='' AND (verify IN ('none','rejected') OR (verify='ok' AND kind<>$3)) RETURNING true""", u["user_id"], b.note.strip(), b.kind, org, stir,
+        ):
+            raise ApiError("conflict", "Soʻrov allaqachon yuborilgan.")
+        await files.attach(c, u["user_id"], b.files, verify=True)
     return {"ok": True}
 
 
@@ -122,9 +139,13 @@ def about_of(b: NameIn) -> str:
 
 @r.post("/projects")
 async def project_add(b: NameIn, u: Me) -> dict:
-    if await db.pool().fetchval("SELECT count(*) FROM projects WHERE user_id=$1", u["user_id"]) >= 20:
-        raise ApiError("forbidden", "Koʻpi bilan 20 ta loyiha ochiladi.")
-    return {"id": await db.pool().fetchval("INSERT INTO projects (user_id,name,webhook_secret,about,link) VALUES ($1,$2,$3,$4,$5) RETURNING id", u["user_id"], b.name.strip(), "whsec_" + rand(32), about_of(b), b.link.strip())}
+    about, cfg = about_of(b), await settings.get()
+    async with db.pool().acquire() as c, c.transaction():
+        x = await c.fetchrow("SELECT verify, kind FROM users WHERE id=$1 FOR UPDATE", u["user_id"])  # ikki marta bosilsa ham limitdan oshmaydi
+        n = settings.projects_of(cfg, x["verify"] == "ok", x["kind"])
+        if u["role"] != "admin" and await c.fetchval("SELECT count(*) FROM projects WHERE user_id=$1", u["user_id"]) >= n:
+            raise ApiError("limit_reached", f"Hisobingizga koʻpi bilan {n} ta loyiha ochiladi. Koʻproq kerak boʻlsa, Profilda hisobni tasdiqlang yoki turini oshiring.")
+        return {"id": await c.fetchval("INSERT INTO projects (user_id,name,webhook_secret,about,link) VALUES ($1,$2,$3,$4,$5) RETURNING id", u["user_id"], b.name.strip(), "whsec_" + rand(32), about, b.link.strip())}
 
 
 @r.put("/project")
@@ -322,13 +343,22 @@ class TicketIn(BaseModel):
     topic: str = Field(min_length=2, max_length=60)
     body: str = Field(min_length=10, max_length=3000)
     ref: str = Field("", max_length=60)
+    files: list[str] = Field([], max_length=files.PER_TICKET)
+
+
+@r.post("/files")
+async def file_add(u: Me, q: Request, x_name: str = Header("", max_length=600)) -> dict:
+    """Faylning o'zi so'rov tanasida. Turi ichidan aniqlanadi."""
+    await hit(f"files:{u['user_id']}", 20, 86400, message="Bugun juda koʻp fayl yuklandi. Ertaga urinib koʻring.")
+    await hit("files:all", 1000, 86400)
+    return await files.save(u["user_id"], unquote(x_name), await q.body())
 
 
 class TopupIn(BaseModel):
     amount: int = Field(ge=10_000, le=100_000_000)
     payer: str = Field(max_length=80)
     telegram: str = Field(max_length=80)
-    image: str = Field(max_length=2_000_000)  # JPEG, base64
+    image: str = Field(max_length=2_000_000)  # JPEG yoki PDF, base64
 
 
 @r.post("/topups")
@@ -346,8 +376,8 @@ async def topup_add(b: TopupIn, u: Me, q: Request) -> dict:
         img = base64.b64decode(b.image, validate=True)
     except ValueError:
         img = b""
-    if len(img) < 1000 or not img.startswith(b"\xff\xd8\xff"):
-        raise ApiError("body_invalid", "Chek rasmini tanlang.", field="image")
+    if len(img) < 1000 or not (files.jpeg_ok(img) or img.startswith(b"%PDF-")):
+        raise ApiError("body_invalid", "Chekning rasmini yoki PDF ini tanlang.", field="image")
     await hit(f"topup:{u['user_id']}", 10, 3600)
     try:
         async with db.pool().acquire() as c, c.transaction():
@@ -364,12 +394,17 @@ async def topup_add(b: TopupIn, u: Me, q: Request) -> dict:
 
 @r.get("/tickets")
 async def tickets(u: Me) -> list[dict]:
-    return rows(await db.pool().fetch("SELECT id,topic,body,ref,reply,replied_at,created_at FROM tickets WHERE user_id=$1 ORDER BY id DESC LIMIT 30", u["user_id"]))
+    return rows(await db.pool().fetch(
+        """SELECT id,topic,body,ref,reply,replied_at,created_at, (SELECT COALESCE(jsonb_agg(f.name ORDER BY f.created_at),'[]') FROM files f WHERE f.ticket_id=t.id) AS files
+           FROM tickets t WHERE user_id=$1 ORDER BY id DESC LIMIT 30""", u["user_id"]))
 
 
 @r.post("/tickets")
 async def ticket_add(b: TicketIn, u: Me) -> dict:
     await hit(f"ticket:{u['user_id']}", 8, 3600)
-    return {"id": await db.pool().fetchval("INSERT INTO tickets (user_id,topic,body,ref) VALUES ($1,$2,$3,$4) RETURNING id", u["user_id"], b.topic, b.body.strip(), b.ref.strip())}
+    async with db.pool().acquire() as c, c.transaction():
+        i = await c.fetchval("INSERT INTO tickets (user_id,topic,body,ref) VALUES ($1,$2,$3,$4) RETURNING id", u["user_id"], b.topic, b.body.strip(), b.ref.strip())
+        await files.attach(c, u["user_id"], b.files, ticket=i)
+    return {"id": i}
 
 

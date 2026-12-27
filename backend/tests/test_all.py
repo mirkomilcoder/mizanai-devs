@@ -7,6 +7,7 @@ import ipaddress
 import json
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -21,6 +22,8 @@ from app.services import backup, hooks, payments, reqlog, settings, sms, trace, 
 from app.services.messages import TZ
 
 from .conftest import bal, boss, client, make, until
+
+JPG = b"\xff\xd8\xff\xe0\x00\x04ab\xff\xc0\x00\x11\x08\x01\x00\x01\x00" + b"x" * 20  # 256x256
 
 
 def auth(k, **h):
@@ -588,7 +591,7 @@ def test_country_through_tunnel(monkeypatch):
 
 async def test_topup_with_receipt(tg):
     adm, old, u = await boss(), await settings.get(), await make(tg, balance=0)
-    jpg = b"\xff\xd8\xff" + u.phone.encode() * 200
+    jpg = JPG + u.phone.encode() * 200
     body = {"amount": 100_000, "payer": "Ali  Valiyev", "telegram": "https://t.me/ali_dev", "image": base64.b64encode(jpg).decode()}
     settings.drop()
     assert (await u.c.post("/api/panel/topups", json=body)).status_code == 403  # karta kiritilmagan
@@ -597,7 +600,7 @@ async def test_topup_with_receipt(tg):
     try:
         for k, v in (("image", ""), ("image", base64.b64encode(b"<svg>" * 500).decode()), ("telegram", "ali"), ("payer", " ")):
             assert (await u.c.post("/api/panel/topups", json={**body, k: v})).json()["field"] == k
-        big = base64.b64encode(b"\xff\xd8\xff" + b"a" * 1_000_000 + u.phone.encode()).decode()
+        big = base64.b64encode(b"%PDF-1.7" + b"a" * 1_000_000 + u.phone.encode()).decode()
         assert (await u.c.post("/api/panel/topups", json={**body, "image": big + "A" * 1_000_000})).status_code in (400, 413)
         limits.reset()
         i = (await u.c.post("/api/panel/topups", json={**body, "phone": "+998901111111"})).json()["id"]
@@ -616,7 +619,82 @@ async def test_topup_with_receipt(tg):
         j = (await v.c.post("/api/panel/topups", json={**body, "image": big})).json()["id"]
         assert (await adm.post(f"/api/admin/topups/{j}", json={"ok": False})).json()["field"] == "reason"
         assert (await adm.post(f"/api/admin/topups/{j}", json={"ok": False, "reason": "Chekda boshqa summa"})).status_code == 200
+        assert (await adm.get(f"/api/admin/topups/{j}/receipt")).headers["content-type"] == "application/octet-stream"
+        assert [x["pdf"] for x in (await adm.get("/api/admin/topups?status=rejected")).json()["items"] if x["id"] == j] == [True]
         assert (await v.c.get("/api/panel/me")).json()["topup"]["reason"] == "Chekda boshqa summa" and await bal(v.id) == 0
         assert (await v.c.post("/api/panel/topups", json={**body, "image": big})).status_code == 200  # rad etilgach qayta yuborsa bo'ladi
     finally:
         await adm.put("/api/admin/settings", json=old)
+
+
+async def test_files_only_safe_kinds(tg):
+    u, v, adm = await make(tg, balance=0), await make(tg, balance=0), await boss()
+
+    async def up(name, data, c=u.c):
+        limits.reset()
+        return await c.post("/api/panel/files", content=data, headers={"x-name": quote(name)})
+
+    bomb = JPG.replace(b"\x01\x00\x01\x00", b"\xff\xff\xff\xff")
+    for name, data in (("a.exe", b"MZ\x90\x00"), ("rasm.jpg", b"MZ\x90\x00\x03"), ("a.html", b"<script>1</script>"), ("a.svg", b"<svg/>"), ("a.zip", b"PK\x03\x04"),
+                       ("log.txt", b"\x7fELF\x02\x01\x01\x00"), ("a.sh", b"rm -rf /"), ("bomba.jpg", bomb), ("bosh.txt", b""), ("a.txt", b"\xff\xfe\x41\x00")):
+        r = await up(name, data)
+        assert r.status_code == 400 and r.json()["error"] == "body_invalid", name
+    assert (await up("katta.pdf", b"%PDF-" + b"0" * (5 * 1024 * 1024))).status_code == 413
+    ids = []
+    for name, data, kind in (("ekran.png", JPG, "image"), ("../../etc/chek\u202efdp.pdf", b"%PDF-1.7 ...", "pdf"), ("xato.json", '{"error": "soʻm"}'.encode(), "text")):
+        r = (await up(name, data)).json()
+        assert r["kind"] == kind and "/" not in r["name"] and "\u202e" not in r["name"]
+        ids.append(r["id"])
+    t = {"topic": "Boshqa", "body": "Kod kelmayapti, rasmi bor"}
+    assert (await v.c.post("/api/panel/tickets", json={**t, "files": ids})).json()["field"] == "files"  # birovning fayli
+    assert (await u.c.post("/api/panel/tickets", json={**t, "files": ids})).status_code == 200
+    assert (await u.c.post("/api/panel/tickets", json={**t, "files": ids[:1]})).status_code == 400  # ikki marta ishlatilmaydi
+    assert len((await u.c.get("/api/panel/tickets")).json()[0]["files"]) == 3
+    got = next(x for x in (await adm.get("/api/admin/tickets")).json() if x["user_id"] == u.id)["files"]
+    assert [x["id"] for x in got] == ids
+    for x, ct in zip(got, ("image/jpeg", "application/octet-stream", "text/plain; charset=utf-8"), strict=True):
+        r = await adm.get(f"/api/admin/files/{x['id']}")
+        assert r.headers["content-type"] == ct and r.headers["x-content-type-options"] == "nosniff" and "sandbox" in r.headers["content-security-policy"]
+        assert (await u.c.get(f"/api/admin/files/{x['id']}")).status_code == 403
+
+
+async def test_project_limit_by_kind(tg):
+    u, adm = await make(tg, verified=False, balance=0), await boss()
+
+    async def add():
+        return (await u.c.post("/api/panel/projects", json={"name": "Yangi", "about": "Yangi loyiha tavsifi"})).status_code
+
+    async def ask(**k):
+        return await u.c.post("/api/panel/me/verify", json={"note": "Doʻkon uchun", **k})
+
+    async def me():
+        return (await u.c.get("/api/panel/me")).json()
+
+    assert await add() == 403 and [x["projects"] for x in (await me())["levels"]] == [1, 3, 5, 10]
+    assert (await ask()).status_code == 200 and (await ask()).status_code == 409
+    assert (await adm.post(f"/api/admin/users/{u.id}/verify", json={"ok": True})).status_code == 200
+    assert sorted(await asyncio.gather(*(add() for _ in range(5)))) == [200, 200, 403, 403, 403]  # jami 3 ta
+    assert (await ask(kind="mchj", org="Doʻkon MChJ", stir="12345")).json()["field"] == "stir"
+    assert (await ask(kind="mchj", org="Doʻkon MChJ", stir="123456789")).json()["field"] == "files"
+    f = (await u.c.post("/api/panel/files", content=JPG, headers={"x-name": "guvohnoma.jpg"})).json()["id"]
+    assert (await ask(kind="mchj", org="Doʻkon MChJ", stir="123 456 789", files=[f])).status_code == 200
+    m = (await me())["user"]
+    assert (m["verify"], m["kind"], m["kind_ask"]) == ("ok", "person", "mchj")  # kutish paytida ham ishlaydi
+    assert u.id in [x["id"] for x in (await adm.get("/api/admin/users?f=kutmoqda")).json()["items"]]
+    await adm.post(f"/api/admin/users/{u.id}/verify", json={"ok": False, "reason": "Guvohnoma oʻqilmaydi"})
+    m = (await me())["user"]
+    assert (m["verify"], m["kind"], m["kind_ask"], m["verify_reason"]) == ("ok", "person", "", "Guvohnoma oʻqilmaydi")
+    assert (await adm.post(f"/api/admin/users/{u.id}/verify", json={"ok": True, "kind": "yatt"})).status_code == 200
+    assert (await adm.post(f"/api/admin/users/{u.id}/verify", json={"ok": True, "kind": "yatt"})).status_code == 409
+    assert [await add() for _ in range(3)] == [200, 200, 403] and (await me())["project_max"] == 5
+    d = (await adm.get(f"/api/admin/users/{u.id}")).json()
+    assert d["user"]["stir"] == "123456789" and d["files"][0]["id"] == f
+
+
+async def test_limit_is_shared_by_all_projects(tg):
+    u = await make(tg)
+    p2 = (await u.c.post("/api/panel/projects", json={"name": "Ikkinchi", "about": "Ikkinchi loyiha tavsifi"})).json()["id"]
+    k2 = (await u.c.post("/api/panel/keys", json={"name": "J", "mode": "live"}, headers={"x-project": str(p2)})).json()["key"]
+    await db.pool().execute("UPDATE users SET daily_limit=8 WHERE id=$1", u.id)  # soatiga 2
+    assert (await send(u, to="+998901113301")).status_code == 202
+    assert [(await client().post("/api/v1/telegram/send", json={"to": f"+99890111330{i}", "code": "123456"}, headers={"Authorization": f"Bearer {k2}"})).status_code for i in (2, 3)] == [202, 403]

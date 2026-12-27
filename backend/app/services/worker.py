@@ -127,6 +127,7 @@ async def step_clean() -> None:
     await payments.step_expire()
     await p.execute("DELETE FROM sessions WHERE expires_at<now()")
     await p.execute("DELETE FROM phone_codes WHERE expires_at<now()-interval '1 day'")
+    await p.execute("DELETE FROM files WHERE (ticket_id IS NULL AND NOT verify AND created_at<now()-interval '1 day') OR created_at<now()-interval '1 year'")
     await p.execute("DELETE FROM access WHERE last_at<now()-interval '1 year'")
     await p.execute("DELETE FROM request_logs WHERE created_at<now()-interval '30 days'", timeout=60)
     await p.execute("DELETE FROM webhook_deliveries WHERE created_at<now()-interval '30 days'", timeout=60)

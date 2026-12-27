@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from ..core import db
 from ..core.errors import ApiError
 from ..core.security import hash_password, rand
-from ..services import gateway, ledger, messages, payments, settings, sms, trace, worker
+from ..services import files, gateway, ledger, messages, payments, settings, sms, trace, worker
 from . import deps
 from .deps import Admin
 from .panel import STATUS, P, rows, view
@@ -26,7 +26,7 @@ async def note(c, a, q: Request, action: str, user_id: int | None = None, **data
 async def overview(a: Admin) -> dict:
     c = db.pool()
     n = await c.fetchrow(
-        """SELECT count(*) AS users, count(*) FILTER (WHERE created_at>now()-interval '7 days') AS new_users, count(*) FILTER (WHERE verify='pending') AS pending,
+        """SELECT count(*) AS users, count(*) FILTER (WHERE created_at>now()-interval '7 days') AS new_users, count(*) FILTER (WHERE kind_ask<>'' OR verify='pending') AS pending,
              count(*) FILTER (WHERE blocked) AS blocked, COALESCE(sum(balance),0)::bigint AS balances FROM users"""
     )
     d = await c.fetch(
@@ -51,16 +51,16 @@ async def overview(a: Admin) -> dict:
 @r.get("/users")
 async def users(a: Admin, q: str = Query("", max_length=60), f: str = "", page: int = Query(1, ge=1, le=10000)) -> dict:
     w = """($1='' OR ($2<>'' AND phone LIKE '%'||$2||'%') OR (name||' '||surname) ILIKE '%'||$1||'%')
-           AND ($3='' OR ($3='kutmoqda' AND verify='pending') OR ($3='tasdiqlangan' AND verify='ok') OR ($3='yangi' AND verify IN ('none','rejected'))
+           AND ($3='' OR ($3='kutmoqda' AND (verify='pending' OR kind_ask<>'')) OR ($3='tasdiqlangan' AND verify='ok') OR ($3='yangi' AND verify IN ('none','rejected'))
              OR ($3='bloklangan' AND blocked) OR ($3='admin' AND role='admin') OR ($3='shubhali' AND role<>'admin' AND (
                (u.device<>'' AND EXISTS(SELECT 1 FROM users x WHERE x.device=u.device AND x.id<>u.id))
                OR EXISTS(SELECT 1 FROM access s WHERE s.user_id=u.id AND ((s.tz<>'' AND s.tz<>ALL($5::text[])) OR EXISTS(SELECT 1 FROM device_blocks b WHERE b.device=s.device))))))"""
     d = "".join(c for c in q if c.isdigit())
     s = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     x = await db.pool().fetch(
-        f"""SELECT id,phone,name,surname,role,verify,blocked,balance,created_at,last_seen_at,count(*) OVER () AS total,
+        f"""SELECT id,phone,name,surname,role,verify,kind,kind_ask,blocked,balance,created_at,last_seen_at,count(*) OVER () AS total,
               (SELECT count(*) FROM messages m WHERE m.user_id=u.id AND m.mode='live' AND m.created_at>now()-interval '30 days') AS sent
-            FROM users u WHERE {w} ORDER BY (verify='pending') DESC, id DESC LIMIT {P} OFFSET $4""",  # noqa: S608 (w o'zgarmas)
+            FROM users u WHERE {w} ORDER BY (verify='pending' OR kind_ask<>'') DESC, id DESC LIMIT {P} OFFSET $4""",  # noqa: S608 (w o'zgarmas)
         s, d, f, (page - 1) * P, TZ_OK,
     )
     total = x[0]["total"] if x else 0
@@ -71,7 +71,7 @@ async def users(a: Admin, q: str = Query("", max_length=60), f: str = "", page: 
 async def user(uid: int, a: Admin) -> dict:
     c = db.pool()
     u = await c.fetchrow(
-        """SELECT id,phone,phone_verified,name,surname,age,purpose,role,verify,verify_note,verify_reason,verify_requested_at,verified_at,blocked,block_reason,balance,daily_limit,created_at,last_seen_at,device,terms_at,
+        """SELECT id,phone,phone_verified,name,surname,age,purpose,role,verify,verify_note,verify_reason,verify_requested_at,verified_at,kind,kind_ask,org,stir,blocked,block_reason,balance,daily_limit,created_at,last_seen_at,device,terms_at,
              CASE WHEN signup_ip='' THEN 0 ELSE (SELECT count(*)-1 FROM users x WHERE x.signup_ip=u.signup_ip) END AS same_ip,
              COALESCE((SELECT n FROM daily_usage WHERE user_id=u.id AND day=$2),0) AS used_today FROM users u WHERE id=$1""", uid, messages.today(),
     )
@@ -89,7 +89,8 @@ async def user(uid: int, a: Admin) -> dict:
         """SELECT DISTINCT x.id,x.name,x.surname,x.phone,x.verify,x.blocked FROM users x LEFT JOIN access s ON s.user_id=x.id
            WHERE x.id<>$1 AND ((x.device<>'' AND x.device=$2) OR (s.device<>'' AND s.device IN (SELECT device FROM access WHERE user_id=$1))) ORDER BY x.id LIMIT 20""", uid, u["device"])
     u = {k: v for k, v in dict(u).items() if k != "device"}
-    return {"access": rows(ac), "kin": rows(kin), "user": u, "stats": dict(s), "ledger": rows(lg), "messages": [view(m) for m in ms], "projects": rows(pr), "default_limit": cfg["daily_limit"], "limits": settings.limits_of(cfg, u["daily_limit"], u["verify"] == "ok")}
+    fs = await c.fetch("SELECT id,name,kind,size,created_at FROM files WHERE user_id=$1 AND verify ORDER BY created_at DESC LIMIT 9", uid)
+    return {"files": rows(fs), "project_max": settings.projects_of(cfg, u["verify"] == "ok", u["kind"]), "access": rows(ac), "kin": rows(kin), "user": u, "stats": dict(s), "ledger": rows(lg), "messages": [view(m) for m in ms], "projects": rows(pr), "default_limit": cfg["daily_limit"], "limits": settings.limits_of(cfg, u["daily_limit"], u["verify"] == "ok")}
 
 
 class MoneyIn(BaseModel):
@@ -120,6 +121,7 @@ async def money(uid: int, b: MoneyIn, a: Admin, q: Request) -> dict:
 class VerifyIn(BaseModel):
     ok: bool
     reason: str = Field("", max_length=300)
+    kind: str | None = Field(None, pattern="^(person|yatt|mchj)$")  # berilmasa, soʻralgani
 
 
 @r.post("/users/{uid}/verify")
@@ -128,14 +130,19 @@ async def verify(uid: int, b: VerifyIn, a: Admin, q: Request) -> dict:
         raise ApiError("body_invalid", "Sababini yozing, foydalanuvchi koʻradi.", field="reason")
     bonus = int((await settings.get())["welcome_bonus"])
     async with db.pool().acquire() as c, c.transaction():
-        if not await c.fetchval(
-            "UPDATE users SET verify=$2, verify_reason=$3, verified_at=CASE WHEN $2='ok' THEN now() END WHERE id=$1 AND verify<>$2 RETURNING true",
-            uid, "ok" if b.ok else "rejected", "" if b.ok else b.reason.strip(),
-        ):
+        x = await c.fetchrow("SELECT verify,kind,kind_ask FROM users WHERE id=$1 FOR UPDATE", uid)
+        if x is None:
+            raise ApiError("not_found")
+        kind = (b.kind or x["kind_ask"] or x["kind"]) if b.ok else x["kind"]
+        up = x["verify"] == "ok" and x["kind_ask"] != ""  # tasdiqlangan hisob turini oshirmoqchi: rad etilsa, eskisi qoladi
+        if (x["verify"] == "ok" and x["kind"] == kind and not x["kind_ask"]) if b.ok else x["verify"] == "rejected":
             raise ApiError("conflict", "Holat allaqachon shunday.")
+        await c.execute(
+            """UPDATE users SET verify=$2, verify_reason=$3, kind=$4, kind_ask='', verified_at=CASE WHEN $2='ok' THEN COALESCE(CASE WHEN verify='ok' THEN verified_at END,now()) END WHERE id=$1""",
+            uid, "ok" if b.ok or up else "rejected", "" if b.ok else b.reason.strip(), kind)
         if b.ok and bonus > 0 and not await c.fetchval("SELECT 1 FROM ledger WHERE idem_key=$1", f"bonus:{uid}"):
             await ledger.move(c, uid, bonus, "admin", admin_id=a["user_id"], note="Tanishuv sovgʻasi", idem_key=f"bonus:{uid}")
-        await note(c, a, q, "verify" if b.ok else "reject", uid, reason=b.reason.strip())
+        await note(c, a, q, "verify" if b.ok else "reject", uid, reason=b.reason.strip(), kind=kind)
     return {"ok": True}
 
 
@@ -250,11 +257,20 @@ async def pays(a: Admin, status: str = "", page: int = Query(1, ge=1, le=2000)) 
     return {"items": rows(x[:P]), "more": len(x) > P}
 
 
+@r.get("/files/{fid}")
+async def file(fid: str, a: Admin) -> Response:
+    x = await db.pool().fetchrow("SELECT kind,data FROM files WHERE id=$1", fid)
+    if x is None:
+        raise ApiError("not_found")
+    return files.serve(x["kind"], x["data"])
+
+
 @r.get("/topups")
 async def topups(a: Admin, status: str = Query("pending", pattern="^(pending|approved|rejected)$"), page: int = Query(1, ge=1, le=2000)) -> dict:
     x = await db.pool().fetch(
-        """SELECT t.id,t.user_id,t.amount,t.payer,t.telegram,t.phone,t.status,t.reason,t.ip,t.created_at,t.decided_at,u.name||' '||u.surname AS "user",u.balance,u.blocked,d.name AS admin
-           FROM topups t JOIN users u ON u.id=t.user_id LEFT JOIN users d ON d.id=t.decided_by WHERE t.status=$1
+        """SELECT t.id,t.user_id,t.amount,t.payer,t.telegram,t.phone,t.status,t.reason,t.ip,t.created_at,t.decided_at,u.name||' '||u.surname AS "user",u.balance,u.blocked,d.name AS admin,
+             substring(r.image FOR 4)='%PDF'::bytea AS pdf
+           FROM topups t JOIN receipts r ON r.topup_id=t.id JOIN users u ON u.id=t.user_id LEFT JOIN users d ON d.id=t.decided_by WHERE t.status=$1
            ORDER BY CASE WHEN $1='pending' THEN t.id ELSE -t.id END LIMIT $2 OFFSET $3""", status, P + 1, (page - 1) * P)
     return {"items": rows(x[:P]), "more": len(x) > P}
 
@@ -264,7 +280,7 @@ async def receipt(tid: int, a: Admin) -> Response:
     img = await db.pool().fetchval("SELECT image FROM receipts WHERE topup_id=$1", tid)
     if img is None:
         raise ApiError("not_found")
-    return Response(bytes(img), media_type="image/jpeg", headers={"Content-Disposition": f'inline; filename="chek-{tid}.jpg"'})
+    return files.serve("pdf" if img.startswith(b"%PDF") else "image", img)
 
 
 @r.post("/topups/{tid}")
@@ -287,7 +303,8 @@ async def topup_decide(tid: int, b: VerifyIn, a: Admin, q: Request) -> dict:
 @r.get("/tickets")
 async def tickets(a: Admin, open: bool = True) -> list[dict]:
     return rows(await db.pool().fetch(
-        """SELECT t.*, u.name, u.surname, u.phone FROM tickets t JOIN users u ON u.id=t.user_id
+        """SELECT t.*, u.name, u.surname, u.phone,
+             (SELECT COALESCE(jsonb_agg(jsonb_build_object('id',f.id,'name',f.name,'kind',f.kind,'size',f.size) ORDER BY f.created_at),'[]') FROM files f WHERE f.ticket_id=t.id) AS files FROM tickets t JOIN users u ON u.id=t.user_id
            WHERE (t.replied_at IS NULL)=$1 ORDER BY CASE WHEN $1 THEN t.id ELSE -t.id END LIMIT 100""", open))
 
 
@@ -313,6 +330,10 @@ class SetIn(BaseModel):
     hourly_limit: int = Field(ge=0, le=1_000_000)
     daily_limit: int = Field(ge=0, le=1_000_000)
     monthly_limit: int = Field(ge=0, le=30_000_000)
+    projects_basic: int = Field(ge=1, le=1000)
+    projects_person: int = Field(ge=1, le=1000)
+    projects_yatt: int = Field(ge=1, le=1000)
+    projects_mchj: int = Field(ge=1, le=1000)
     welcome_bonus: int = Field(ge=0, le=1_000_000)
     require_verify: bool
     signup_open: bool

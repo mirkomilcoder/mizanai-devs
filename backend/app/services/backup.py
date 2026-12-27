@@ -1,5 +1,6 @@
 # ruff: noqa: ASYNC240 (kichik fayl amallari, tez)
 """Bazaning kunlik nusxasi: BACKUP_DIR (doimiy disk) berilgan bo'lsa. Oxirgi 14 kun saqlanadi.
+Murojaatga biriktirilgan fayllar nusxaga kirmaydi (katta va vaqtinchalik), cheklar kiradi.
 
 Tiklash: pg_restore --clean --if-exists --no-owner -d "$DATABASE_URL" fayl.dump"""
 
@@ -27,7 +28,7 @@ async def run() -> Path | None:
     f, tmp = d / f"devs-{messages.today()}.dump", d / "yarim.tmp"
     if f.exists():
         return f
-    p = await asyncio.create_subprocess_exec("pg_dump", "-Fc", "--no-owner", "-f", str(tmp), "-d", config().dsn, stderr=asyncio.subprocess.PIPE)
+    p = await asyncio.create_subprocess_exec("pg_dump", "-Fc", "--no-owner", "--exclude-table-data=files", "-f", str(tmp), "-d", config().dsn, stderr=asyncio.subprocess.PIPE)
     try:
         _, err = await asyncio.wait_for(p.communicate(), 900)
     except (TimeoutError, asyncio.CancelledError):

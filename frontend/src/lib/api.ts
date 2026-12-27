@@ -28,6 +28,13 @@ export async function call<T = unknown>(method: string, path: string, body?: unk
   if (r.status === 401 && getState().auth === "in") { cache.clear(); setState({ auth: "out", me: null }); }
   throw new ApiErr(j?.error ?? "server_error", j?.message ?? "Server javob bermadi. Birozdan keyin qayta urinib koʻring.", r.status, j?.field ?? "", Number(r.headers.get("retry-after") || 0));
 }
+/** Fayl baytlari: yuklash va (admin) koʻrish */
+export async function sendFile<T>(path: string, name: string, b: Blob): Promise<T> {
+  let r: Response; try { r = await fetch("/api" + path, { method: "POST", body: b, headers: { "X-Panel": "1", "X-Device": DEVICE, "X-TZ": TZ, "X-Name": encodeURIComponent(name.slice(-80)), "Content-Type": "application/octet-stream" }, signal: AbortSignal.timeout(90000) }); } catch { throw OFFLINE(); }
+  const j = await r.json().catch(() => null); if (r.ok) return j as T;
+  throw new ApiErr(j?.error ?? "server_error", j?.message ?? "Fayl yuklanmadi. Qayta urinib koʻring.", r.status, j?.field ?? "");
+}
+export async function getBytes(path: string): Promise<Uint8Array> { const r = await fetch("/api" + path, { headers: { "X-Panel": "1" } }); if (!r.ok) throw new ApiErr("server_error", "Fayl ochilmadi.", r.status); return new Uint8Array(await r.arrayBuffer()); }
 export const get = <T,>(p: string) => call<T>("GET", p);
 export const post = <T = { ok: true }>(p: string, b: unknown = {}, h?: Record<string, string>) => call<T>("POST", p, b, h);
 export const put = <T = { ok: true }>(p: string, b: unknown) => call<T>("PUT", p, b);

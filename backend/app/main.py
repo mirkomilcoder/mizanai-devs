@@ -20,13 +20,14 @@ from .core import db, geo, limits
 from .core.config import config
 from .core.errors import ApiError
 from .core.security import hash_password, mask_code, new_id, norm_phone, rand
-from .services import gateway, reqlog, settings, sms, trace, worker
+from .services import files, gateway, reqlog, settings, sms, trace, worker
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("app")
 DIST = (Path(__file__).resolve().parents[1] / config().static_dir).resolve()
-MAX_BODY, MAX_RECEIPT = 64 * 1024, 2 * 1024 * 1024  # chek rasmi panelda kichraytirib yuboriladi
+MAX_BODY = 64 * 1024
+BIG = {"/api/panel/topups": 2 * 1024 * 1024, "/api/panel/files": files.MAX}  # faqat fayl olinadigan joylar
 
 
 async def bootstrap() -> None:
@@ -148,8 +149,8 @@ class Edge:
             if m["type"] == "http.request":
                 b = m.get("body", b"")
                 size += len(b)
-                if size > (MAX_RECEIPT if path == "/api/panel/topups" else MAX_BODY):
-                    raise ApiError("body_invalid", "Soʻrov juda katta.", status=413)
+                if size > BIG.get(path, MAX_BODY):
+                    raise ApiError("body_invalid", "Fayl juda katta." if path in BIG else "Soʻrov juda katta.", status=413)
                 if logged:
                     got += b
             return m
